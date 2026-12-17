@@ -143,3 +143,8 @@ def test_paineis(client, admin, gestor):
     assert niveis == sorted(niveis, key=ordem.get)
     fechadas = [x for x in f["itens"] if x["status_operacao"] == "fechada_expediente"]
     assert fechadas and all("Fechada fora do expediente" not in " ".join(x["motivos"]) or x["nivel"] == "ok" for x in fechadas)
+
+
+def test_login_ignora_espacos_colados(client):
+    r = client.post("/api/auth/login", json={"email": " isaac@locus.local ", "senha": "locus2026 \n"})
+    assert r.status_code == 200

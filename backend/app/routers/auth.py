@@ -24,7 +24,7 @@ def usuario_out(u: Usuario) -> dict:
 @router.post("/login")
 def login(dados: LoginIn, db: Session = Depends(get_db)):
     u = db.scalar(select(Usuario).where(func.lower(Usuario.email) == dados.email.strip().lower()))
-    if u is None or not u.ativo or not verificar_senha(dados.senha, u.senha_hash):
+    if u is None or not u.ativo or not verificar_senha(dados.senha.strip(), u.senha_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "E-mail ou senha incorretos")
     return {"token": criar_token(u), "usuario": usuario_out(u)}
 

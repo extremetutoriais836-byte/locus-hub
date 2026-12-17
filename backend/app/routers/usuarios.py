@@ -42,7 +42,7 @@ def criar(dados: UsuarioIn, db: Session = Depends(get_db), u: Usuario = Depends(
     if db.scalar(select(Usuario).where(func.lower(Usuario.email) == dados.email.lower())):
         raise HTTPException(status.HTTP_409_CONFLICT, "E-mail ja cadastrado")
     novo = Usuario(
-        email=dados.email.lower(), nome=dados.nome, senha_hash=hash_senha(dados.senha), papel=dados.papel,
+        email=dados.email.lower(), nome=dados.nome, senha_hash=hash_senha(dados.senha.strip()), papel=dados.papel,
         carteira_de_id=dados.carteira_de_id if dados.papel == "leitura" else None,
     )
     db.add(novo)
@@ -72,7 +72,7 @@ def editar(usuario_id: int, dados: UsuarioPatch, db: Session = Depends(get_db), 
     if dados.ativo is not None:
         alvo.ativo = dados.ativo
     if dados.senha:
-        alvo.senha_hash = hash_senha(dados.senha)
+        alvo.senha_hash = hash_senha(dados.senha.strip())
     alvo.papel = papel
     if "carteira_de_id" in dados.model_fields_set or papel != "leitura":
         alvo.carteira_de_id = dados.carteira_de_id if papel == "leitura" else None
