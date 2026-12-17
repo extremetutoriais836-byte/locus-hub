@@ -8,6 +8,7 @@ const estado = {
   usuario: null,
   naoLidos: 0,
   aFazer: 0,
+  pedidos: 0,
   dias: Number(localStorage.getItem("lh_dias")) || 30,
   lojas: null,
 };
@@ -770,6 +771,104 @@ const TELAS = {
     TELAS.mapa._mapa = mapa;
   },
 
+  async pedidos(el) {
+    const aba = query().get("aba") === "decididos" ? "decididos" : "pendente";
+    const [d, num, grupos, lojas] = await Promise.all([
+      api(`/api/pedidos?estado=${aba}`, { semCache: true }),
+      api("/api/whatsapp/meu-numero", { semCache: true }),
+      ehAdmin() ? api("/api/whatsapp/grupos", { semCache: true }) : Promise.resolve([]),
+      podeEditar() ? (estado.lojas || carregarLojas()) : Promise.resolve([]),
+    ]);
+    estado.pedidos = d.pendentes;
+    menu();
+    const ESTADO = { pendente: ["atencao", "Esperando aprovação"], aplicada: ["ok", "Aplicado no iFood"], recusada: ["neutro", "Recusado"], erro: ["critico", "iFood recusou"], aplicando: ["atencao", "Aplicando"] };
+    const semGrupo = grupos.filter((g) => !g.loja_id);
+    const campo = (a, i) => a.tipo === "preco" ? `<input type="number" step="0.01" min="0.01" value="${a.depois}" data-valor="${i}" aria-label="Preço novo de ${esc(a.item)}" style="width:110px">`
+      : a.tipo === "nome" ? `<input value="${esc(a.depois)}" data-valor="${i}" aria-label="Nome novo" maxlength="200">`
+      : `<select data-valor="${i}" aria-label="O que fazer com ${esc(a.item)}"><option value="UNAVAILABLE" ${a.depois === "UNAVAILABLE" ? "selected" : ""}>Pausar</option><option value="AVAILABLE" ${a.depois === "AVAILABLE" ? "selected" : ""}>Reativar</option></select>`;
+    const acoesHtml = (p) => {
+      if (!p.acoes.length) return `<div class="alerta atencao"><span>${esc(p.duvida || "Não entendi o que mudar.")} Faça a mudança pelo <a href="#/cardapio/${p.loja_id}">cardápio</a> e recuse este pedido com uma explicação para o grupo.</span></div>`;
+      if (p.estado !== "pendente" || !podeEditar()) return `<ul class="lista-acoes">${p.acoes.map((a) => `<li>${esc(a.descricao)}</li>`).join("")}</ul>`;
+      return `<div class="lista-acoes edita">${p.acoes.map((a, i) => `<label class="linha-acao"><input type="checkbox" checked data-incluir="${i}" aria-label="Incluir">
+        <span><b>${esc(a.item)}</b>${a.tipo === "preco" ? `<span class="sec-txt"> hoje ${brl(a.antes)}${a.depois / a.antes >= 1.3 || a.depois / a.antes <= 0.7 ? ' · <span style="color:var(--atencao)">mudança grande, confira</span>' : ""}</span>` : a.tipo === "nome" ? '<span class="sec-txt"> novo nome</span>' : ""}</span>${campo(a, i)}</label>`).join("")}</div>`;
+    };
+    const conversa = (p) => p.mensagens.length ? `<details class="mt"><summary class="nota">O que o painel ${d.provider === "zapi" ? "enviou" : "enviaria"} no WhatsApp (${p.mensagens.length})</summary>${p.mensagens.map((m) => `<div class="msg-whats"><div class="nota">Para ${m.para === "grupo" ? "o grupo da loja" : esc(m.para)} · ${haQuanto(m.em)}${m.enviada === false ? " · não saiu" : ""}</div>${esc(m.texto).replace(/\n/g, "<br>")}</div>`).join("")}</details>` : "";
+    const cartao = (p) => {
+      const [cls, txt] = ESTADO[p.estado] || ["neutro", p.estado];
+      return `<article class="cartao-loja ${p.estado === "pendente" ? "atencao" : p.estado === "erro" ? "critico" : ""}" data-pedido="${p.id}">
+        <header><div><span class="nota">Pedido nº ${p.id} · ${haQuanto(p.criado_em)}</span><div>${linkLoja(p.loja_id, p.loja)}</div></div><span class="pill ${cls}">${txt}</span></header>
+        <blockquote class="citacao"><b>${esc(p.autor)}</b> escreveu${p.pelo_grupo ? " no grupo" : ""}:<br>“${esc(p.texto)}”</blockquote>
+        <div><div class="rotulo">${p.estado === "pendente" ? "O que vai mudar no iFood" : "Mudanças"}</div>${acoesHtml(p)}</div>
+        ${p.estado !== "pendente" ? `<p class="sec-txt">${p.estado === "recusada" ? "Recusado" : "Aprovado"} por ${esc(p.decidido_por || "–")} ${haQuanto(p.decidido_em)}${p.motivo ? `: “${esc(p.motivo)}”` : ""}${p.resultado ? ` · ${esc(p.resultado)}` : ""}</p>` : ""}
+        ${p.estado === "pendente" && podeEditar() ? `<div class="acoes">${p.acoes.length ? `<button data-aprovar="${p.id}">${ico("ok")} Aprovar e aplicar</button>` : ""}<button class="sec" data-recusar="${p.id}">Recusar</button></div>` : ""}
+        ${conversa(p)}</article>`;
+    };
+    el.innerHTML = `<div class="cabeca"><div><h1>Pedidos do WhatsApp</h1><p class="sub">O que os lojistas pedem nos grupos (pausar, reativar, mudar preço ou nome). Nada muda no iFood antes de um gestor aprovar.</p></div></div>
+      ${d.provider !== "zapi" ? `<div class="alerta info" style="margin-bottom:14px"><span><b>Modo de teste.</b> O WhatsApp da Locus ainda não está conectado: as mensagens não saem de verdade, aparecem dentro de cada pedido. Use “Testar uma mensagem” abaixo para ver como funciona.</span></div>` : ""}
+      ${semGrupo.length ? `<div class="alerta atencao" style="margin-bottom:14px"><span>${plural(semGrupo.length, "grupo novo precisa", "grupos novos precisam")} ser ligado${semGrupo.length > 1 ? "s" : ""} a uma loja. Veja em Configurar, no fim da página.</span></div>` : ""}
+      <div class="abas" role="tablist">${[["pendente", "Esperando aprovação", d.pendentes], ["decididos", "Já decididos"]].map(([k, t, n]) => `<button role="tab" aria-selected="${k === aba}" class="${k === aba ? "ativo" : ""}" data-aba="${k}">${t}${n != null ? ` <span class="contador ${n ? "atencao" : ""}">${n}</span>` : ""}</button>`).join("")}</div>
+      <div class="lista-cartoes">${d.itens.map(cartao).join("") || `<div class="cartao">${vazio(aba === "pendente" ? "Nenhum pedido esperando você" : "Nenhum pedido decidido ainda", aba === "pendente" ? "Quando um lojista pedir uma mudança no grupo, ela aparece aqui e no seu WhatsApp." : "")}</div>`}</div>
+      ${podeEditar() ? `<section class="mt2"><div class="titulo-secao"><h2>Testar uma mensagem</h2></div><form class="cartao grade" id="f-simular">
+        <p class="nota">Escreva como o lojista escreveria no grupo. Exemplos: “pausa o açaí 500ml e a coca lata”, “aumenta o x-salada para 29,90”, “sobe 10% todos os açaí”, “pode voltar o x-bacon”.</p>
+        <label>Loja<select name="loja_id" required><option value="">Escolha a loja</option>${lojas.map((l) => `<option value="${l.id}">${esc(l.nome)}</option>`).join("")}</select></label>
+        <label>Mensagem do lojista<textarea name="texto" rows="2" required maxlength="2000" style="min-height:0"></textarea></label>
+        <div class="acoes"><button>Enviar como lojista</button></div></form></section>
+      <section class="mt2"><div class="titulo-secao"><h2>Configurar</h2></div><div class="cartao grade">
+        <form id="f-numero" class="grade"><label>Seu WhatsApp, para receber os pedidos das suas lojas e aprovar respondendo SIM ou NÃO<input name="telefone" inputmode="tel" placeholder="(82) 99999-0000" value="${esc(num.telefone ? num.telefone.replace(/^55/, "") : "")}"></label>
+          <div class="acoes"><button class="sec">Salvar número</button></div></form>
+        ${ehAdmin() ? `<div><h3 style="margin:8px 0">Grupos de WhatsApp</h3><p class="nota">Cada grupo aparece aqui sozinho na primeira mensagem que chega nele. Escolha de qual loja ele é; até lá, as mensagens do grupo são ignoradas.</p>
+          ${grupos.length ? `<div class="tabela"><table class="empilha"><thead><tr><th>Grupo</th><th>Loja</th></tr></thead><tbody>${grupos.map((g) => `<tr><td data-rot="Grupo"><b>${esc(g.nome)}</b></td><td data-rot="Loja"><select data-grupo="${g.id}" aria-label="Loja do grupo"><option value="">Nenhuma (ignorar)</option>${(estado.lojas || []).map((l) => `<option value="${l.id}" ${l.id === g.loja_id ? "selected" : ""}>${esc(l.nome)}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table></div>` : '<p class="sec-txt">Nenhum grupo ainda. Eles aparecem depois que o WhatsApp da Locus for conectado.</p>'}</div>` : ""}
+      </div></section>` : ""}`;
+
+    $$("[data-aba]", el).forEach((b) => b.addEventListener("click", () => (location.hash = "#/pedidos" + (b.dataset.aba === "decididos" ? "?aba=decididos" : ""))));
+    const pedido = (id) => d.itens.find((p) => p.id === Number(id));
+    $$("[data-aprovar]", el).forEach((b) => b.addEventListener("click", async () => {
+      const p = pedido(b.dataset.aprovar), art = b.closest("[data-pedido]");
+      const acoes = p.acoes.map((a, i) => ({ a, i })).filter(({ i }) => $(`[data-incluir="${i}"]`, art)?.checked)
+        .map(({ a, i }) => ({ tipo: a.tipo, item_id: a.item_id, depois: a.tipo === "preco" ? Number($(`[data-valor="${i}"]`, art).value) : $(`[data-valor="${i}"]`, art).value.trim() }));
+      if (!acoes.length) return toast("Marque pelo menos uma mudança, ou recuse o pedido.", true);
+      if (acoes.some((a) => a.tipo === "preco" && !(a.depois > 0))) return toast("Confira os preços: algum está vazio ou zerado.", true);
+      b.disabled = true;
+      try {
+        const r = await api(`/api/pedidos/${p.id}/aprovar`, { method: "POST", body: { acoes } });
+        cache.clear();
+        toast(r.estado === "aplicada" ? `Pedido nº ${p.id} aplicado no iFood. O grupo foi avisado.` : `O iFood recusou parte do pedido: ${r.resultado}`, r.estado !== "aplicada");
+        render({ manter: true });
+      } catch (e) { b.disabled = false; toast(e.message, true); }
+    }));
+    $$("[data-recusar]", el).forEach((b) => b.addEventListener("click", () => {
+      const p = pedido(b.dataset.recusar);
+      modal(`<h2>Recusar o pedido nº ${p.id}</h2><form id="f-recusa" class="grade"><p class="nota">A explicação vai para o grupo da ${esc(p.loja)}. Se deixar em branco, o grupo recebe “Seu gestor vai falar com você por aqui”.</p>
+        <label>Explicação para o lojista (opcional)<textarea name="motivo" maxlength="500" style="min-height:90px" placeholder="Ex.: esse aumento deixa o item acima da concorrência; vamos conversar antes."></textarea></label>
+        <div class="acoes"><button type="button" class="sec" data-fechar>Cancelar</button><button>Recusar</button></div></form>`);
+      $("#f-recusa").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        try { await api(`/api/pedidos/${p.id}/recusar`, { method: "POST", body: { motivo: ev.target.motivo.value.trim() } }); fecharModal(); cache.clear(); toast("Pedido recusado. O grupo foi avisado."); render({ manter: true }); }
+        catch (e) { toast(e.message, true); }
+      });
+    }));
+    $("#f-simular", el)?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      try {
+        const r = await api("/api/pedidos/simular", { method: "POST", body: { loja_id: Number(f.loja_id.value), texto: f.texto.value.trim() } });
+        if (!r.criado) return toast(r.mensagem, true);
+        cache.clear();
+        toast(`Pedido nº ${r.pedido.id} criado. Confira e aprove acima.`);
+        if (aba !== "pendente") location.hash = "#/pedidos"; else render({ manter: true });
+      } catch (e) { toast(e.message, true); }
+    });
+    $("#f-numero", el)?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      try { const r = await api("/api/whatsapp/meu-numero", { method: "PUT", body: { telefone: ev.target.telefone.value } }); toast(r.telefone ? "Número salvo. Os pedidos das suas lojas vão chegar nele." : "Número removido."); }
+      catch (e) { toast(e.message, true); }
+    });
+    $$("[data-grupo]", el).forEach((s) => s.addEventListener("change", async () => {
+      try { await api(`/api/whatsapp/grupos/${s.dataset.grupo}`, { method: "PATCH", body: { loja_id: s.value ? Number(s.value) : null } }); toast("Grupo ligado à loja."); }
+      catch (e) { toast(e.message, true); }
+    }));
+  },
+
   async usuarios(el) {
     const us = await api("/api/usuarios", { semCache: true });
     const gestores = us.filter((u) => u.papel === "gestor");
@@ -1036,13 +1135,13 @@ function carregarLeaflet() {
 }
 
 // ---------- navegação ----------
-const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja" });
-const ICONE_ROTA = { inicio: "inicio" };
+const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp" });
+const ICONE_ROTA = { inicio: "inicio", pedidos: "whats" };
 
 function menu() {
   const N = NOMES();
   const grupos = [
-    ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["avisos", estado.naoLidos, "", "avisos não lidos"]]],
+    ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["pedidos", estado.pedidos, "atencao", "pedidos esperando aprovação"], ["avisos", estado.naoLidos, "", "avisos não lidos"]]],
     ["Lojas", [["dashboard"], ["mapa"], ["cardapio"], ["onboarding"]]],
     ehAdmin() && ["Empresa", [["panorama"], ["usuarios"]]],
   ].filter(Boolean);
@@ -1078,8 +1177,9 @@ function barraPeriodo(rota) {
 
 async function atualizarContadores() {
   try {
-    const [av, fila] = await Promise.all([api("/api/avisos?so_nao_lidos=true&limite=1", { semCache: true }), api("/api/fila")]);
+    const [av, fila, ped] = await Promise.all([api("/api/avisos?so_nao_lidos=true&limite=1", { semCache: true }), api("/api/fila"), api("/api/pedidos", { semCache: true }).catch(() => ({ pendentes: 0 }))]);
     estado.naoLidos = av.nao_lidos;
+    estado.pedidos = ped.pendentes;
     estado.aFazer = fila.itens.filter((f) => f.nivel !== "ok" && !f.atendimento).length;
     menu();
   } catch { /* contadores são opcionais */ }

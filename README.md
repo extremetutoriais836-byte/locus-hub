@@ -27,6 +27,7 @@ quem cuida de qual loja, o que mudou no cardápio e qual loja precisa de atenç�
 | Onboarding | `GET /api/onboarding`, `POST /api/onboarding/{id}/codigo`, `PATCH /api/onboarding/{id}` | todos / admin+gestor / admin |
 | Mapa de calor por UF | `GET /api/mapa-calor` | todos (recortado) |
 | Sincronização | `POST /api/cron/sync` (segredo), `POST /api/sync`, `POST /api/lojas/{id}/sync`, `GET /api/sync/execucoes` | cron / admin / admin+gestor |
+| **Pedidos do WhatsApp** (lojista pede no grupo, gestor aprova) | `POST /api/whatsapp/webhook`, `GET /api/pedidos`, `POST /api/pedidos/{id}/aprovar`, `POST /api/pedidos/{id}/recusar`, `POST /api/pedidos/simular` | Z-API / todos / admin+gestor |
 | Usuários e carteiras | `GET/POST/PATCH /api/usuarios`, `PATCH /api/lojas/{id}/gestor` | admin |
 
 Documentação interativa em `/api/docs`.
@@ -41,6 +42,15 @@ O painel responde a uma pergunta: **qual loja precisa de mim agora e o que eu fa
 - **Cardápio** protege contra erro: mudança de preço de 30% ou mais pede confirmação, toda alteração tem Desfazer e o reajuste em lote é por percentual, com prévia.
 - Sem jargão na tela (nada de "desvios", "PDV", "merchant"), ajuda no `?` do topo, boas-vindas no primeiro acesso e aviso de **Demonstração** enquanto `METRICS_PROVIDER=mock`.
 - No celular as tabelas viram cartões e há uma barra de atalhos embaixo.
+
+### Pedidos do WhatsApp com aprovação do gestor
+
+1. O lojista escreve no grupo da Locus ("pausa o açaí 500ml e a coca lata", "aumenta o x-salada para 29,90", "sobe 10% todos os açaí", "muda o nome do x-tudo para ...").
+2. A Z-API entrega a mensagem em `/api/whatsapp/webhook?token=WHATSAPP_WEBHOOK_TOKEN`. O painel entende o pedido com regras simples (`app/whatsapp/interpretar.py`, sem IA) e cria um pedido **pendente**. Conversa normal do grupo é ignorada. **Nada muda no iFood ainda.**
+3. O grupo recebe "Recebemos seu pedido (nº 12)" e o gestor da loja recebe no WhatsApp dele o que vai mudar, com "Responda SIM 12 ou NÃO 12".
+4. O gestor aprova respondendo no WhatsApp ou pela tela **Pedidos do WhatsApp**, onde também pode corrigir valores ou desmarcar itens. A aplicação usa o mesmo caminho do cardápio (mutação registrada antes do envio, autor = quem aprovou). O grupo recebe "Pronto!" ou o motivo da recusa.
+
+Grupos aparecem sozinhos na primeira mensagem e o admin liga cada um à loja. Mensagens de números da equipe (cadastrados em "Seu WhatsApp") não viram pedido. Com `WHATSAPP_PROVIDER=mock` nada sai de verdade: as mensagens ficam visíveis dentro de cada pedido e há um campo "Testar uma mensagem".
 
 ### Regras de produto
 

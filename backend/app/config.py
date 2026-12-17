@@ -29,6 +29,12 @@ class Settings:
     cron_secret: str
     sync_local: bool
     sync_interval_min: int
+    whatsapp_provider: str
+    zapi_instance: str
+    zapi_token: str
+    zapi_client_token: str
+    whatsapp_webhook_token: str
+    hub_url: str
 
     @property
     def is_prod(self) -> bool:
@@ -65,6 +71,12 @@ def load_settings() -> Settings:
         cron_secret=cron_secret,
         sync_local=os.getenv("SYNC_LOCAL", "0") == "1",
         sync_interval_min=int(os.getenv("SYNC_INTERVAL_MIN", "30")),
+        whatsapp_provider=os.getenv("WHATSAPP_PROVIDER", "mock").strip().lower(),
+        zapi_instance=os.getenv("ZAPI_INSTANCE", "").strip(),
+        zapi_token=os.getenv("ZAPI_TOKEN", "").strip(),
+        zapi_client_token=os.getenv("ZAPI_CLIENT_TOKEN", "").strip(),
+        whatsapp_webhook_token=os.getenv("WHATSAPP_WEBHOOK_TOKEN", "").strip(),
+        hub_url=os.getenv("HUB_URL", "https://locus-hub.vercel.app").strip().rstrip("/"),
     )
 
 
