@@ -290,35 +290,40 @@ class IfoodAnalytics:
         self.http = client or httpx.Client(base_url=BASE_URL, timeout=30, headers=HEADERS_PADRAO)
         self.dormir = dormir
         self.homologacao = settings.ifood_bi_homologacao
-        # O app de producao so recebe permissao das lojas depois de homologado
-        # ("No permissions granted to client"). Durante a homologacao as chamadas
-        # saem pelo app de teste (IFOOD_CLIENT_ID), que ja tem Analytics na loja de teste.
-        if self.homologacao and settings.ifood_client_id and settings.ifood_client_secret:
-            self.client_id = settings.ifood_client_id.strip()
-            self.client_secret = settings.ifood_client_secret.strip()
-        else:
-            self.client_id = (settings.ifood_bi_client_id or settings.ifood_client_id).strip()
-            self.client_secret = (settings.ifood_bi_client_secret or settings.ifood_client_secret).strip()
+        # Ordem das chaves: app de BI primeiro; na homologacao, se o iFood recusar o
+        # token do app de BI ("No permissions granted to client", ainda sem loja
+        # autorizada), tenta o app de teste (IFOOD_CLIENT_ID), ligado a loja de teste.
+        bi = ((settings.ifood_bi_client_id or "").strip(), (settings.ifood_bi_client_secret or "").strip())
+        teste = ((settings.ifood_client_id or "").strip(), (settings.ifood_client_secret or "").strip())
+        chaves = [bi, teste] if (self.homologacao or not all(bi)) else [bi]
+        self.chaves = [c for i, c in enumerate(chaves) if all(c) and c not in chaves[:i]]
+        self.client_id, self.client_secret = self.chaves[0] if self.chaves else ("", "")
 
     def _token(self) -> str:
-        if _token.valido(self.client_id):
-            return _token.valor  # type: ignore[return-value]
-        if not self.client_id or not self.client_secret:
+        for cid, _ in self.chaves:
+            if _token.valido(cid):
+                self.client_id = cid
+                return _token.valor  # type: ignore[return-value]
+        if not self.chaves:
             raise ErroVendas("O app do iFood ainda não foi configurado no Locus Hub. Avise o administrador.", 503)
-        r = self.http.post(
-            "/authentication/v1.0/oauth/token",
-            data={"grantType": "client_credentials", "clientId": self.client_id, "clientSecret": self.client_secret},
-        )
-        if r.status_code != 200:
-            log.warning("token iFood BI recusado: %s %s", r.status_code, r.text[:300].replace("\n", " "))
-            if r.status_code == 403:
-                raise ErroVendas("O app do iFood ainda não tem permissão em nenhuma loja (só recebe depois de homologado). Avise o administrador.", 403)
-            raise ErroVendas("O iFood recusou a chave do app. Avise o administrador.", 401)
-        dados = r.json()
-        _token.valor = dados["accessToken"]
-        _token.chave = self.client_id
-        _token.expira_em = time.time() + int(dados.get("expiresIn", 10800))
-        return _token.valor
+        ultimo = None
+        for cid, segredo in self.chaves:
+            r = self.http.post(
+                "/authentication/v1.0/oauth/token",
+                data={"grantType": "client_credentials", "clientId": cid, "clientSecret": segredo},
+            )
+            if r.status_code == 200:
+                dados = r.json()
+                self.client_id = cid
+                _token.valor = dados["accessToken"]
+                _token.chave = cid
+                _token.expira_em = time.time() + int(dados.get("expiresIn", 10800))
+                return _token.valor
+            log.warning("token iFood recusado para %s...: %s %s", cid[:8], r.status_code, r.text[:300].replace("\n", " "))
+            ultimo = r.status_code
+        if ultimo == 403:
+            raise ErroVendas("O app do iFood ainda não tem permissão em nenhuma loja (só recebe depois de homologado). Avise o administrador.", 403)
+        raise ErroVendas("O iFood recusou a chave do app. Avise o administrador.", 401)
 
     def kpis(self, merchant_id: str, corpo: dict[str, Any]) -> dict[str, Any]:
         caminho = f"/analytics/v1.0/merchants/{merchant_id}/orders/kpis"

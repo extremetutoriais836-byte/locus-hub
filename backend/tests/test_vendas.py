@@ -74,6 +74,7 @@ def real():
     def fabrica(http):
         a = analytics.IfoodAnalytics(http, dormir=lambda s: None)
         a.client_id, a.client_secret, a.homologacao = "id", "seg", True
+        a.chaves = [("id", "seg")]
         return a
 
     return fabrica
@@ -133,12 +134,27 @@ def test_rota_homologacao_so_admin(client, admin, gestor):
     assert client.get("/api/homologacao/bi", headers=admin).status_code == 400
 
 
-def test_homologacao_usa_app_de_teste(monkeypatch):
+def test_homologacao_tenta_bi_e_depois_app_de_teste(monkeypatch):
     import dataclasses
+    import httpx
     from app.ifood import analytics as a
     base = dataclasses.replace(a.settings, ifood_bi_client_id="bi-prod", ifood_bi_client_secret="s-prod",
                                ifood_client_id=" teste-c ", ifood_client_secret="s-teste")
+    pedidos = []
+
+    def resp(req):
+        if req.url.path.endswith("/token"):
+            corpo = dict(httpx.QueryParams(req.content.decode()))
+            pedidos.append(corpo["clientId"])
+            if corpo["clientId"] == "bi-prod":
+                return httpx.Response(403, json={"error": {"message": "No permissions granted to client"}})
+            return httpx.Response(200, json={"accessToken": "tk", "expiresIn": 10800})
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(a, "_token", a._Token())
     monkeypatch.setattr(a, "settings", dataclasses.replace(base, ifood_bi_homologacao=True))
-    assert a.IfoodAnalytics().client_id == "teste-c"
+    p = a.IfoodAnalytics(httpx.Client(base_url=a.BASE_URL, transport=httpx.MockTransport(resp)))
+    assert p._token() == "tk"
+    assert pedidos == ["bi-prod", "teste-c"]
     monkeypatch.setattr(a, "settings", dataclasses.replace(base, ifood_bi_homologacao=False))
-    assert a.IfoodAnalytics().client_id == "bi-prod"
+    assert a.IfoodAnalytics().chaves == [("bi-prod", "s-prod")]
