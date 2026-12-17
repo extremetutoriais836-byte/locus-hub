@@ -71,6 +71,8 @@ const ICONES = {
   mao: '<path d="M12 21a8 8 0 0 1-8-8V8a1.5 1.5 0 0 1 3 0v4V5.5a1.5 1.5 0 0 1 3 0V11 4.5a1.5 1.5 0 0 1 3 0V11 6.5a1.5 1.5 0 0 1 3 0V13l1.3-1.7a1.6 1.6 0 0 1 2.6 1.9L17 19a5 5 0 0 1-5 2Z"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   isca: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+  vendas: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+  homologacao: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM8.5 12l2.5 2.5 5-5"/>',
 };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONES[n] || ""}</svg>`;
 
@@ -512,7 +514,7 @@ const TELAS = {
     el.innerHTML = `<div data-cartao="${l.id}">
       <div class="cabeca loja-cabeca"><div>
         <h1>${esc(l.nome)}</h1><div class="meta"><span class="pill ${l.nivel}">${NIVEL[l.nivel]}</span><span class="pill neutro semponto">${esc(l.status_texto)}</span><span class="sec-txt">${esc(l.segmento)} · ${esc(l.cidade)}/${esc(l.uf)}${l.gestor && estado.usuario.papel !== "gestor" ? " · gestor: " + esc(l.gestor) : ""}</span></div></div>
-        <div class="filtros"><a class="botao sec" href="#/cardapio/${l.id}">${ico("cardapio")} Cardápio</a>
+        <div class="filtros"><a class="botao sec" href="#/vendas/${l.id}">${ico("vendas")} Vendas no iFood</a><a class="botao sec" href="#/cardapio/${l.id}">${ico("cardapio")} Cardápio</a>
         ${editavel ? `<button class="sec" id="btn-sync" title="Busca agora no iFood o cardápio e a situação desta loja">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
       <div class="alerta ${l.nivel}"><strong>${ok ? "Tudo certo com esta loja" : l.passos.length > 1 ? `Esta loja precisa de atenção por ${l.passos.length} motivos` : "Por que esta loja precisa de atenção"}</strong>
         ${ok ? '<span class="sec-txt">Vendas dentro do normal dela, cancelamento e nota no esperado, sem problema de operação.</span>' : passosHtml(l.passos)}
@@ -577,7 +579,7 @@ const TELAS = {
     const conectada = loja.status_conexao === "conectada";
     const editavel = podeEditar() && conectada;
     el.innerHTML = `<div class="cabeca"><div><h1>Cardápio</h1><p class="sub">${linkLoja(loja.id, loja.nome)} · ${cat.total_itens} itens${cat.pausados ? ` · ${cat.pausados} pausados` : ""}</p></div>
-        <div class="filtros"><select id="sel-loja" aria-label="Trocar de loja">${opcoes}</select>${editavel ? `<button class="sec" id="btn-sync" title="Busca agora o cardápio no iFood">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
+        <div class="filtros"><select id="sel-loja" aria-label="Trocar de loja">${opcoes}</select>${editavel ? `<button id="btn-novo-item">+ Novo item</button><button class="sec" id="btn-nova-cat">+ Categoria</button><button class="sec" id="btn-sync" title="Busca agora o cardápio no iFood">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
       ${!conectada ? `<div class="alerta atencao" style="margin-bottom:14px"><strong>Esta loja ainda não autorizou a Locus no iFood</strong><span>Por isso o cardápio não aparece. <a href="#/onboarding">Gerar o código e enviar ao responsável</a>.</span></div>` : ""}
       ${cat.total_itens ? `<div class="filtros barra-filtros"><input type="search" id="filtro-item" placeholder="Buscar item" aria-label="Buscar item">
         <button class="sec" id="so-pausados" aria-pressed="false">Só pausados${cat.pausados ? ` · ${cat.pausados}` : ""}</button>
@@ -589,6 +591,10 @@ const TELAS = {
         <button class="link" id="lote-limpar">Limpar seleção</button></div>` : ""}
       ${conectada ? '<p class="nota">Toda alteração é registrada com o seu nome antes de ir para o iFood. Se o iFood recusar, a tela volta ao valor anterior. Editar nome ou descrição preserva complementos e preços por canal.</p>' : ""}`;
     $("#sel-loja").addEventListener("change", (e) => (location.hash = `#/cardapio/${e.target.value}`));
+    estado.itensCardapio = new Map(cat.categorias.flatMap((c) => c.itens.map((i) => [String(i.id), i])));
+    $("#btn-nova-cat", el)?.addEventListener("click", () => novaCategoria(loja.id));
+    $("#btn-novo-item", el)?.addEventListener("click", () => novoItem(loja.id, cat.categorias));
+    $$("[data-canais]", el).forEach((b) => b.addEventListener("click", () => canaisItem(estado.itensCardapio.get(b.closest("[data-item]").dataset.item))));
     let soPausados = false;
     const filtrar = () => {
       const f = ($("#filtro-item")?.value || "").trim().toLowerCase();
@@ -1031,12 +1037,163 @@ const TELAS = {
 
 // ---------- cardápio: itens ----------
 const CANAL = { WHITELABEL: "site da loja", INDOOR: "consumo no local", DEFAULT: "iFood" };
+// ---------- cardápio: criar categoria e item, canais e horário ----------
+const DIAS_SEMANA = [["monday", "Seg"], ["tuesday", "Ter"], ["wednesday", "Qua"], ["thursday", "Qui"], ["friday", "Sex"], ["saturday", "Sáb"], ["sunday", "Dom"]];
+const contador = (id, max) => `<span class="nota" data-conta="${id}" data-max="${max}"></span>`;
+function ligarContadores(raiz) {
+  $$("[data-conta]", raiz).forEach((s) => {
+    const campo = $("#" + s.dataset.conta, raiz);
+    const atualizar = () => { const n = campo.value.length, m = Number(s.dataset.max); s.textContent = `${n}/${m}`; s.classList.toggle("erro", n > m); };
+    campo.addEventListener("input", atualizar); atualizar();
+  });
+}
+function erroModal(msg) { const e = $(".modal [data-erro]"); if (e) { e.textContent = msg; e.classList.toggle("hidden", !msg); if (msg) e.scrollIntoView({ block: "nearest" }); } }
+
+function htmlHorarios(horarios) {
+  const linhas = horarios?.length ? horarios : [{ dias: DIAS_SEMANA.map(([d]) => d), inicio: "11:00", fim: "23:00" }];
+  const restrito = !!horarios?.length;
+  return `<fieldset class="bloco-form"><legend>Quando o item aparece</legend>
+    <label class="linha-check"><input type="radio" name="hor-modo" value="sempre" ${restrito ? "" : "checked"}> Sempre que a loja estiver aberta</label>
+    <label class="linha-check"><input type="radio" name="hor-modo" value="restrito" ${restrito ? "checked" : ""}> Só em alguns dias e horários</label>
+    <div data-horarios class="${restrito ? "" : "hidden"}">${linhas.map(linhaHorario).join("")}<button type="button" class="link" data-add-horario>+ Outro horário</button></div></fieldset>`;
+}
+function linhaHorario(h) {
+  return `<div class="linha-horario" data-horario><div class="dias">${DIAS_SEMANA.map(([d, r]) => `<label><input type="checkbox" value="${d}" ${h.dias.includes(d) ? "checked" : ""}>${r}</label>`).join("")}</div>
+    <label class="nota">das <input type="time" data-ini value="${h.inicio}"></label><label class="nota">às <input type="time" data-fim value="${h.fim}"></label><button type="button" class="link" data-rem title="Remover este horário">Remover</button></div>`;
+}
+function ligarHorarios(raiz) {
+  $$("[name=hor-modo]", raiz).forEach((r) => r.addEventListener("change", () => $("[data-horarios]", raiz).classList.toggle("hidden", r.value === "sempre" && r.checked)));
+  raiz.addEventListener("click", (e) => {
+    if (e.target.closest("[data-add-horario]")) e.target.closest("[data-add-horario]").insertAdjacentHTML("beforebegin", linhaHorario({ dias: [], inicio: "11:00", fim: "15:00" }));
+    if (e.target.closest("[data-horario] [data-rem]")) e.target.closest("[data-horario]").remove();
+  });
+}
+function lerHorarios(raiz) {
+  if ($("[name=hor-modo]:checked", raiz).value === "sempre") return [];
+  return $$("[data-horario]", raiz).map((l) => ({ dias: $$(".dias input:checked", l).map((c) => c.value), inicio: $("[data-ini]", l).value, fim: $("[data-fim]", l).value }));
+}
+
+function htmlCanais(item) {
+  const atual = Object.fromEntries((item?.canais_detalhe || []).map((c) => [c.contexto, c]));
+  return `<fieldset class="bloco-form"><legend>Preço e situação em outros canais ${dica("Entrega pelo iFood usa o preço principal. Aqui você muda só o cardápio digital da loja ou o consumo no local. Deixe em branco para seguir o preço principal.")}</legend>
+    ${[["WHITELABEL", "Cardápio digital"], ["INDOOR", "Consumo no local"]].map(([k, r]) => `<div class="linha-canal" data-canal="${k}"><b>${r}</b>
+      <span class="campo-preco"><span>R$</span><input type="number" step="0.01" min="0.01" inputmode="decimal" data-cpreco value="${atual[k]?.preco ?? ""}" placeholder="igual" aria-label="Preço em ${r}"></span>
+      <select data-cstatus aria-label="Situação em ${r}"><option value="">Igual à entrega</option><option value="AVAILABLE" ${atual[k]?.status === "AVAILABLE" ? "selected" : ""}>À venda</option><option value="UNAVAILABLE" ${atual[k]?.status === "UNAVAILABLE" ? "selected" : ""}>Pausado</option></select></div>`).join("")}</fieldset>`;
+}
+function lerCanais(raiz) {
+  return $$("[data-canal]", raiz).map((l) => ({ contexto: l.dataset.canal, preco: $("[data-cpreco]", l).value ? Number($("[data-cpreco]", l).value) : null, status: $("[data-cstatus]", l).value || null })).filter((c) => c.preco != null || c.status);
+}
+
+function htmlGrupo() {
+  return `<div class="grupo-comp" data-grupo><div class="linha-grupo"><label>Nome do grupo<input data-gnome maxlength="100" placeholder="Ex.: Escolha a bebida"></label>
+    <label><span>Mínimo ${dica("Quantas opções o cliente é obrigado a escolher. 0 = opcional.")}</span><input type="number" data-gmin min="0" value="0"></label><label>Máximo<input type="number" data-gmax min="1" value="1"></label>
+    <button type="button" class="link" data-rem-grupo>Remover grupo</button></div>
+    <div data-opcoes>${htmlOpcao()}${htmlOpcao()}</div><button type="button" class="link" data-add-opcao>+ Opção</button></div>`;
+}
+const htmlOpcao = () => `<div class="linha-opcao" data-opcao><input data-onome maxlength="100" placeholder="Nome da opção" aria-label="Nome da opção"><span class="campo-preco"><span>+ R$</span><input type="number" step="0.01" min="0" data-opreco value="0" aria-label="Preço adicional"></span><button type="button" class="link" data-rem-opcao aria-label="Remover opção">×</button></div>`;
+function ligarGrupos(raiz) {
+  raiz.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.closest("[data-add-grupo]")) $("[data-grupos]", raiz).insertAdjacentHTML("beforeend", htmlGrupo());
+    if (t.closest("[data-rem-grupo]")) t.closest("[data-grupo]").remove();
+    if (t.closest("[data-add-opcao]")) $("[data-opcoes]", t.closest("[data-grupo]")).insertAdjacentHTML("beforeend", htmlOpcao());
+    if (t.closest("[data-rem-opcao]")) t.closest("[data-opcao]").remove();
+  });
+}
+const lerGrupos = (raiz) => $$("[data-grupo]", raiz).map((g) => ({
+  nome: $("[data-gnome]", g).value.trim(), min: Number($("[data-gmin]", g).value || 0), max: Number($("[data-gmax]", g).value || 1),
+  opcoes: $$("[data-opcao]", g).map((o) => ({ nome: $("[data-onome]", o).value.trim(), preco: Number($("[data-opreco]", o).value || 0) })).filter((o) => o.nome),
+}));
+
+// Confere no navegador o mesmo que o servidor confere: nada inválido sai daqui.
+function validarItemTela(d) {
+  if (!d.nome) return "Preencha o nome do item.";
+  if (d.nome.length > 100) return "O nome pode ter no máximo 100 caracteres.";
+  if (d.descricao.length > 500) return "A descrição pode ter no máximo 500 caracteres.";
+  if (!(d.preco > 0)) return "Informe um preço maior que zero.";
+  for (const g of d.complementos) {
+    if (!g.nome) return "Dê um nome a cada grupo de complementos.";
+    if (!g.opcoes.length) return `O grupo “${g.nome}” precisa de pelo menos uma opção.`;
+    if (g.min > g.max || g.max < 1) return `No grupo “${g.nome}”, o mínimo precisa ser menor ou igual ao máximo.`;
+    if (g.min > g.opcoes.length) return `No grupo “${g.nome}”, o mínimo é maior que o número de opções.`;
+  }
+  for (const h of d.horarios || []) {
+    if (!h.dias.length) return "Marque pelo menos um dia em cada horário.";
+    if (!h.inicio || !h.fim || h.inicio >= h.fim) return "Em cada horário, o início precisa ser antes do fim.";
+  }
+  return "";
+}
+
+function novaCategoria(lojaId) {
+  modal(`<h2>Nova categoria</h2><label>Nome da categoria<input id="cat-nome" maxlength="100" placeholder="Ex.: Lanches, Bebidas, Sobremesas"></label>${contador("cat-nome", 100)}
+    <p class="erro hidden" data-erro role="alert"></p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="cat-salvar">Criar no iFood</button></div>`);
+  const f = $(".modal");
+  ligarContadores(f);
+  $("#cat-salvar").addEventListener("click", async (e) => {
+    const nome = $("#cat-nome").value.trim();
+    if (!nome) return erroModal("Preencha o nome da categoria.");
+    e.currentTarget.disabled = true;
+    try { await api(`/api/lojas/${lojaId}/categorias`, { method: "POST", body: { nome } }); fecharModal(); toast(`Categoria “${nome}” criada no iFood. Agora adicione itens nela.`); render({ manter: true }); }
+    catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
+  });
+}
+
+function novoItem(lojaId, categorias, categoriaId) {
+  if (!categorias.length) return novaCategoria(lojaId);
+  modal(`<h2>Novo item</h2>
+    <label>Categoria<select id="it-cat">${categorias.map((c) => `<option value="${c.id}" ${String(c.id) === String(categoriaId) ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></label>
+    <label>Nome<input id="it-nome" maxlength="100" placeholder="Ex.: X-Burger da casa"></label>${contador("it-nome", 100)}
+    <label>Descrição<textarea id="it-desc" maxlength="500" style="min-height:80px" placeholder="O que vem no item"></textarea></label>${contador("it-desc", 500)}
+    <div class="linha-dupla"><label>Preço na entrega<span class="campo-preco"><span>R$</span><input id="it-preco" type="number" step="0.01" min="0.01" inputmode="decimal"></span></label>
+      <label><span>Código do PDV ${dica("Opcional. Se a loja usa sistema de caixa, coloque o código do produto lá. Em branco, o Locus Hub cria um.")}</span><input id="it-cod" maxlength="50" placeholder="automático"></label></div>
+    <fieldset class="bloco-form"><legend>Complementos ${dica("Grupos de escolha, como tamanho, bebida ou adicionais. Cada grupo tem um mínimo (obrigatório) e um máximo de escolhas.")}</legend><div data-grupos></div><button type="button" class="sec" data-add-grupo>+ Grupo de complementos</button></fieldset>
+    ${htmlCanais(null)}${htmlHorarios(null)}
+    <p class="erro hidden" data-erro role="alert"></p>
+    <div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="it-salvar">Criar no iFood</button></div>`);
+  const f = $(".modal");
+  f.classList.add("modal-largo");
+  ligarContadores(f); ligarGrupos(f); ligarHorarios(f);
+  $("#it-salvar").addEventListener("click", async (e) => {
+    const d = {
+      categoria_id: Number($("#it-cat").value), nome: $("#it-nome").value.trim(), descricao: $("#it-desc").value.trim(),
+      preco: Number($("#it-preco").value), codigo: $("#it-cod").value.trim() || null,
+      complementos: lerGrupos(f), canais: lerCanais(f), horarios: lerHorarios(f),
+    };
+    const problema = validarItemTela(d);
+    if (problema) return erroModal(problema);
+    e.currentTarget.disabled = true;
+    try { const it = await api(`/api/lojas/${lojaId}/itens`, { method: "POST", body: d }); fecharModal(); toast(`${it.nome} criado no iFood e já está no cardápio.`); render({ manter: true }); }
+    catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
+  });
+}
+
+function canaisItem(item) {
+  modal(`<h2>Canais e horário · ${esc(item.nome)}</h2><p class="nota">Preço na entrega: <b>${brl(item.preco)}</b>. Complementos e o resto do item continuam como estão.</p>
+    ${htmlCanais(item)}${htmlHorarios(item.horarios)}
+    <p class="erro hidden" data-erro role="alert"></p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="cn-salvar">Salvar no iFood</button></div>`);
+  const f = $(".modal");
+  f.classList.add("modal-largo");
+  ligarHorarios(f);
+  const horAntes = JSON.stringify(item.horarios || []);
+  $("#cn-salvar").addEventListener("click", async (e) => {
+    const canais = lerCanais(f), horarios = lerHorarios(f);
+    for (const c of canais) if (c.preco != null && !(c.preco > 0)) return erroModal("O preço de cada canal precisa ser maior que zero.");
+    const problema = validarItemTela({ nome: "x", descricao: "", preco: 1, complementos: [], horarios });
+    if (problema) return erroModal(problema);
+    e.currentTarget.disabled = true;
+    try {
+      await api(`/api/itens/${item.id}/canais`, { method: "PUT", body: { canais, horarios: JSON.stringify(horarios) === horAntes ? null : horarios } });
+      fecharModal(); toast(`${item.nome}: canais e horário salvos no iFood.`); render({ manter: true });
+    } catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
+  });
+}
+
 function linhaItem(i, editavel) {
   const meta = [i.complementos.length ? plural(i.complementos.length, "grupo de complementos", "grupos de complementos") : "", i.canais.length ? `preço próprio em: ${i.canais.map((c) => CANAL[c] || c.toLowerCase()).join(", ")}` : ""].filter(Boolean).join(" · ");
   const ativo = i.status === "AVAILABLE";
   return `<div class="item ${ativo ? "" : "pausado"}" data-item="${i.id}">
     <div>${editavel ? `<input type="checkbox" data-sel style="width:auto" aria-label="Selecionar ${esc(i.nome)}">` : ""}</div>
-    <div>${editavel ? `<button class="nome link" data-editar title="Editar nome e descrição">${esc(i.nome)}</button>` : `<div class="nome">${esc(i.nome)}</div>`}<span class="pill neutro semponto so-pausado">Pausado</span><div class="meta desc">${esc(i.descricao)}</div>${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</div>
+    <div>${editavel ? `<button class="nome link" data-editar title="Editar nome e descrição">${esc(i.nome)}</button>` : `<div class="nome">${esc(i.nome)}</div>`}<span class="pill neutro semponto so-pausado">Pausado</span><div class="meta desc">${esc(i.descricao)}</div>${meta || i.horarios?.length ? `<div class="meta">${esc(meta)}${i.horarios?.length ? `${meta ? " · " : ""}vende só em alguns horários` : ""}</div>` : ""}${editavel ? `<button class="link meta" data-canais>Canais e horário</button>` : ""}</div>
     <div>${editavel ? `<span class="campo-preco"><span>R$</span><input class="preco" type="number" inputmode="decimal" step="0.01" min="0.01" value="${i.preco.toFixed(2)}" data-preco aria-label="Preço de ${esc(i.nome)}"></span>` : `<div class="num">${brl(i.preco)}</div>`}</div>
     <div>${editavel ? `<button class="sec" data-status style="width:100%">${ativo ? "Pausar" : "Reativar"}</button>` : `<span class="pill ${ativo ? "ok" : "neutro"}">${ativo ? "À venda" : "Pausado"}</span>`}</div></div>`;
 }
@@ -1077,7 +1234,7 @@ function ligarItens(el) {
     $("[data-editar]", linha)?.addEventListener("click", () => {
       const nome = nomeItem();
       const desc = $(".desc", linha).textContent;
-      modal(`<h2>Editar item</h2><label>Nome<input id="ed-nome" maxlength="200" value="${esc(nome)}"></label><label>Descrição<textarea id="ed-desc" maxlength="1000">${esc(desc)}</textarea></label>
+      modal(`<h2>Editar item</h2><label>Nome<input id="ed-nome" maxlength="100" value="${esc(nome)}"></label><label>Descrição<textarea id="ed-desc" maxlength="500">${esc(desc)}</textarea></label>
         <p class="nota">Complementos e preços por canal continuam como estão.</p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="ed-salvar">Salvar no iFood</button></div>`);
       $("#ed-nome").focus();
       $("#ed-salvar").addEventListener("click", async () => {
@@ -1230,15 +1387,157 @@ function carregarLeaflet() {
 }
 
 // ---------- navegação ----------
-const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp", campanhas: "Campanhas isca" });
-const ICONE_ROTA = { inicio: "inicio", pedidos: "whats", campanhas: "isca" };
+// ---------- vendas no iFood (módulo BI) ----------
+const ROTULOS_VENDAS = {
+  salesChannel: { titulo: "Por canal de venda", dica: "Onde o cliente fez o pedido.", v: { IFOOD: "App do iFood", DIGITAL_CATALOG: "Cardápio digital", POS: "Balcão (PDV)" } },
+  paymentMethod: { titulo: "Por forma de pagamento", v: { CREDIT: "Crédito", DEBIT: "Débito", PIX: "Pix", CASH: "Dinheiro", MEAL_VOUCHER: "Vale-refeição", FOOD_VOUCHER: "Vale-alimentação", DIGITAL_WALLET: "Carteira digital", VOUCHER: "Vale", OTHER: "Outros" } },
+  deliveredBy: { titulo: "Por quem entrega", v: { IFOOD_DELIVERY: "Entregador do iFood", MERCHANT_DELIVERY: "Entrega própria", DINE_IN: "Consumo no local", TAKEOUT: "Retirada" } },
+  orderStatus: { titulo: "Por situação do pedido", v: { CONCLUDED: "Concluídos", CANCELLED: "Cancelados" } },
+  dayOfWeek: { titulo: "Por dia da semana", ordem: "chave", v: { 1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado", 7: "Domingo" } },
+  orderCreationHour: { titulo: "Por hora do pedido", ordem: "chave", fmt: (k) => `${String(k).padStart(2, "0")}h` },
+};
+const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const diasAtras = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return isoLocal(d); };
+
+function barrasDist(campo, mapa) {
+  const cfg = ROTULOS_VENDAS[campo];
+  let pares = Object.entries(mapa || {});
+  if (!pares.length) return `<div class="cartao"><h2>${cfg.titulo}</h2>${vazio("Sem pedidos no período")}</div>`;
+  pares = cfg.ordem === "chave" ? pares.sort((a, b) => Number(a[0]) - Number(b[0])) : pares.sort((a, b) => b[1] - a[1]);
+  const total = pares.reduce((s, [, v]) => s + v, 0), max = Math.max(...pares.map(([, v]) => v));
+  return `<div class="cartao"><h2>${cfg.titulo}${cfg.dica ? dica(cfg.dica) : ""}</h2><ul class="dist">${pares.map(([k, v]) =>
+    `<li><span class="dist-rot">${esc(cfg.fmt ? cfg.fmt(k) : cfg.v?.[k] || k)}</span><span class="dist-barra"><i style="width:${max ? (v / max) * 100 : 0}%"></i></span><span class="dist-num">${int(v)} <span class="sec-txt">${pct(total ? v / total : 0, 0)}</span></span></li>`).join("")}</ul></div>`;
+}
+
+function painelVendas(d) {
+  const c = (rot, val, sub, ajuda) => `<div class="cartao kpi"><div class="rotulo">${rot}${ajuda ? dica(ajuda) : ""}</div><div class="valor">${val}</div><span class="var">${sub}</span></div>`;
+  const dist = d.distribuicoes || {};
+  return `<div class="alerta info"><strong>Números do iFood de ${dataBr(d.periodo.inicio)} a ${dataBr(d.periodo.fim)}</strong>
+      <span>O iFood fecha as vendas do dia anterior até as 9h: aqui os dados vão até ontem, nunca o dia de hoje. ${d.demonstracao ? "<b>Demonstração:</b> enquanto a integração não é liberada, os números são fictícios." : ""}</span></div>
+    <div class="grade g4 mt">
+      ${c("Faturamento", brl(d.faturamento), `${brl(d.faturamento_sem_entrega)} sem a taxa de entrega`, "Valor bruto dos pedidos concluídos (produtos + taxa de entrega paga pelo cliente), descontados taxa de serviço e subsídios da loja. Sem entrega: só os produtos.")}
+      ${c("Pedidos concluídos", int(d.pedidos), `${int(d.pedidos + d.cancelados)} pedidos no total`)}
+      ${c("Ticket médio", d.ticket_medio == null ? "–" : brl(d.ticket_medio), "faturamento ÷ pedidos concluídos", "Quanto cada pedido concluído vale em média.")}
+      ${c("Cancelados", int(d.cancelados), `${brl(d.valor_cancelado)} em pedidos cancelados`)}
+      ${c("Taxa de cancelamento", pct(d.taxa_cancelamento), "cancelados ÷ todos os pedidos", "De cada 100 pedidos, quantos foram cancelados.")}
+    </div>
+    <div class="grade g2 mt">${["orderStatus", "salesChannel", "paymentMethod", "deliveredBy", "dayOfWeek", "orderCreationHour"].map((k) => barrasDist(k, dist[k])).join("")}</div>
+    <p class="nota">Os números são sempre somados por loja e por dia: o iFood não mostra pedido por pedido nesta consulta. Distribuições contam os pedidos concluídos, exceto a de situação. Consultado em ${dataHora(d.consultado_em)}.</p>`;
+}
+
+function seletorPeriodo(inicio, fim) {
+  const ontem = diasAtras(1);
+  return `<form class="filtros" id="form-periodo">
+    ${[7, 30, 90].map((n) => `<button type="button" class="sec ${fim === ontem && inicio === diasAtras(n) ? "ativo" : ""}" data-rapido="${n}">${n} dias</button>`).join("")}
+    <label class="nota">De <input type="date" name="inicio" value="${inicio}" max="${ontem}" required></label>
+    <label class="nota">até <input type="date" name="fim" value="${fim}" max="${ontem}" required></label>
+    <button type="submit">Ver</button></form>`;
+}
+
+function ligarPeriodo(el, aplicar) {
+  const f = $("#form-periodo", el);
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const ini = f.inicio.value, fim = f.fim.value;
+    if (ini > fim) { toast("A data de início precisa ser antes da data de fim.", true); return; }
+    aplicar(ini, fim);
+  });
+  $$("[data-rapido]", f).forEach((b) => b.addEventListener("click", () => aplicar(diasAtras(Number(b.dataset.rapido)), diasAtras(1))));
+}
+
+Object.assign(TELAS, {
+  async vendas(el, lojaId) {
+    const lojas = await carregarLojas();
+    const ultima = localStorage.getItem("lh_vendas");
+    lojaId = lojaId || (lojas.some((l) => String(l.id) === ultima) ? ultima : lojas[0]?.id);
+    if (!lojaId) { el.innerHTML = `<h1>Vendas no iFood</h1><div class="cartao mt">${vazio("Nenhuma loja na sua carteira")}</div>`; return; }
+    localStorage.setItem("lh_vendas", lojaId);
+    const q = query();
+    const fim = q.get("fim") || diasAtras(1), inicio = q.get("inicio") || diasAtras(7);
+    const loja = lojas.find((l) => String(l.id) === String(lojaId));
+    definirMigalha(["Vendas no iFood", loja?.nome || ""], "#/vendas");
+    el.innerHTML = `<div class="cabeca"><div><h1>Vendas no iFood</h1><p class="sub">${loja ? linkLoja(loja.id, loja.nome) : ""} · números oficiais do iFood, até ontem</p></div>
+      <div class="filtros"><select id="sel-loja" aria-label="Trocar de loja">${lojas.map((l) => `<option value="${l.id}" ${String(l.id) === String(lojaId) ? "selected" : ""}>${esc(l.nome)} · ${esc(l.cidade)}</option>`).join("")}</select></div></div>
+      ${seletorPeriodo(inicio, fim)}<div id="vendas-corpo" class="mt">${esqueleto()}</div>`;
+    const ir = (i, f) => (location.hash = `#/vendas/${lojaId}?inicio=${i}&fim=${f}`);
+    $("#sel-loja", el).addEventListener("change", (e) => (location.hash = `#/vendas/${e.target.value}?inicio=${inicio}&fim=${fim}`));
+    ligarPeriodo(el, ir);
+    const corpo = $("#vendas-corpo", el);
+    try {
+      corpo.innerHTML = painelVendas(await api(`/api/lojas/${lojaId}/vendas?inicio=${inicio}&fim=${fim}`));
+    } catch (e) {
+      corpo.innerHTML = `<div class="cartao">${vazio("Não foi possível buscar as vendas no iFood", e.message)}<div class="acoes" style="justify-content:center"><button data-tentar>Tentar de novo</button></div></div>`;
+      $("[data-tentar]", corpo).addEventListener("click", () => { cache.clear(); render({ manter: true }); });
+    }
+  },
+
+  async homologacao(el) {
+    const q = query();
+    const fim = q.get("fim") || diasAtras(1), inicio = q.get("inicio") || diasAtras(7);
+    const mid = q.get("loja") || localStorage.getItem("lh_loja_teste") || "";
+    el.innerHTML = `<div class="cabeca"><div><h1>Homologação do iFood</h1><p class="sub">Conferência para o formulário de homologação do módulo de vendas (BI)</p></div></div>
+      <div class="cartao"><h2>Como usar</h2><ol class="passos">
+        <li>No iFood Developer, abra <b>Homologação › Nova homologação</b> e escolha o app de produção do BI e a loja de teste.</li>
+        <li>Aqui, cole o código da loja de teste (merchant ID), escolha o mesmo período e clique em <b>Ver</b>.</li>
+        <li>Copie cada número abaixo para o campo de mesmo nome no formulário do iFood.</li></ol>
+        <form class="filtros mt" id="form-teste"><label style="flex:1;min-width:260px;display:grid;gap:6px">Código da loja de teste (merchant ID)<input name="mid" value="${esc(mid)}" placeholder="ex.: a1b5e972-a5e3-4d22-a15d-0e8ff3083b41" required></label></form>
+        ${seletorPeriodo(inicio, fim)}</div>
+      <div class="cartao mt"><h2>Cardápio da loja de teste</h2><p class="nota">Para gravar os vídeos do Catálogo, coloque a loja de teste no painel. Ela entra conectada, com o cardápio puxado do iFood, e aparece em Cardápio como qualquer outra loja.</p>
+        <div class="acoes" style="justify-content:flex-start"><button class="sec" id="btn-loja-teste">Colocar a loja de teste no painel</button></div></div>
+      <div id="hom-corpo" class="mt"></div>`;
+    const ir = (i, f) => {
+      const m = $("#form-teste", el).mid.value.trim();
+      if (!m) { toast("Cole o código da loja de teste.", true); return; }
+      localStorage.setItem("lh_loja_teste", m);
+      location.hash = `#/homologacao?loja=${encodeURIComponent(m)}&inicio=${i}&fim=${f}`;
+    };
+    $("#form-teste", el).addEventListener("submit", (e) => { e.preventDefault(); ir(inicio, fim); });
+    $("#btn-loja-teste", el).addEventListener("click", async (e) => {
+      const m = $("#form-teste", el).mid.value.trim();
+      if (!m) { toast("Cole o código da loja de teste.", true); return; }
+      e.currentTarget.disabled = true;
+      try {
+        const r = await api("/api/homologacao/loja-teste", { method: "POST", body: { merchant_id: m } });
+        estado.lojas = null; cache.clear();
+        toast(r.aviso ? `Loja no painel, mas o cardápio não veio: ${r.aviso}` : "Loja de teste no painel, com o cardápio do iFood.", { erro: !!r.aviso, acao: { rotulo: "Abrir cardápio", fn: () => (location.hash = `#/cardapio/${r.loja_id}`) } });
+      } catch (err) { toast(err.message, true); }
+      e.currentTarget.disabled = false;
+    });
+    ligarPeriodo(el, ir);
+    const corpo = $("#hom-corpo", el);
+    if (!q.get("loja")) { corpo.innerHTML = ""; return; }
+    corpo.innerHTML = esqueleto();
+    try {
+      const r = await api(`/api/homologacao/bi?merchant_id=${encodeURIComponent(mid)}&inicio=${inicio}&fim=${fim}`, { semCache: true });
+      const c = r.conferencia, cfg = r.config;
+      const linha = (rot, v, bruto) => `<tr><td>${rot}</td><td class="num"><b>${esc(v)}</b></td><td><button class="link" data-copiar="${esc(bruto ?? v)}">Copiar</button></td></tr>`;
+      const n2 = (v) => Number(v || 0).toFixed(2);
+      corpo.innerHTML = `${cfg.provider !== "ifood" ? `<div class="alerta atencao"><strong>Ainda em demonstração</strong><span>O Locus Hub não está ligado ao iFood: os números abaixo são fictícios. Configure as chaves do app na Vercel (VENDAS_PROVIDER=ifood) antes de preencher o formulário.</span></div>` : !cfg.modo_homologacao ? `<div class="alerta atencao"><strong>Modo de homologação desligado</strong><span>Ligue IFOOD_BI_HOMOLOGACAO=1 na Vercel para o iFood devolver os dados da loja de teste.</span></div>` : `<div class="alerta ok"><strong>Ligado ao iFood em modo de homologação</strong><span>As consultas vão com o aviso de teste que o iFood pede.</span></div>`}
+        <div class="grade g2 mt"><div class="cartao"><h2>Paginação</h2><table class="tabela"><tbody>
+          ${linha("totalItems", c.paginacao.totalItems)}${linha("totalPages", c.paginacao.totalPages)}${linha("Registros na primeira página", c.paginacao.registros_primeira_pagina)}</tbody></table>
+          <p class="nota">Consulta com ${c.paginacao.size} registros por página.</p></div>
+        <div class="cartao"><h2>Métricas</h2><table class="tabela"><tbody>
+          ${linha("Pedidos concluídos", c.concluidos.pedidos)}${linha("GMV dos concluídos", brl(c.concluidos.gmv), n2(c.concluidos.gmv))}${linha("GMV sem entrega dos concluídos", brl(c.concluidos.gmv_sem_entrega), n2(c.concluidos.gmv_sem_entrega))}
+          ${linha("Pedidos cancelados", c.cancelados.pedidos)}${linha("GMV dos cancelados", brl(c.cancelados.gmv), n2(c.cancelados.gmv))}
+          ${linha("GMV total (consolidado)", brl(c.consolidado.gmv), n2(c.consolidado.gmv))}${linha("Total de pedidos (consolidado)", c.consolidado.pedidos)}</tbody></table></div></div>
+        <details class="cartao mt"><summary><b>Ver a consulta e a resposta do iFood</b></summary><p class="nota">Requisição</p><pre class="codigo">${esc(JSON.stringify(c.requisicao, null, 2))}</pre><p class="nota">Primeira página da resposta</p><pre class="codigo">${esc(JSON.stringify(c.primeira_pagina, null, 2))}</pre></details>
+        <h2 class="mt2">Como o painel mostra estes dados</h2><div class="mt">${painelVendas(r.painel)}</div>`;
+      $$("[data-copiar]", corpo).forEach((b) => b.addEventListener("click", async () => { try { await navigator.clipboard.writeText(b.dataset.copiar); toast("Copiado."); } catch { toast("Não deu para copiar. Selecione o número e copie à mão.", true); } }));
+    } catch (e) {
+      corpo.innerHTML = `<div class="cartao">${vazio("Não foi possível consultar o iFood", e.message)}</div>`;
+    }
+  },
+});
+
+const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp", campanhas: "Campanhas isca", vendas: "Vendas no iFood", homologacao: "Homologação iFood" });
+const ICONE_ROTA = { inicio: "inicio", pedidos: "whats", campanhas: "isca", vendas: "vendas", homologacao: "homologacao" };
 
 function menu() {
   const N = NOMES();
   const grupos = [
     ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["pedidos", estado.pedidos, "atencao", "pedidos esperando aprovação"], ["campanhas"], ["avisos", estado.naoLidos, "", "avisos não lidos"]]],
-    ["Lojas", [["dashboard"], ["mapa"], ["cardapio"], ["onboarding"]]],
-    ehAdmin() && ["Empresa", [["panorama"], ["usuarios"]]],
+    ["Lojas", [["dashboard"], ["vendas"], ["mapa"], ["cardapio"], ["onboarding"]]],
+    ehAdmin() && ["Empresa", [["panorama"], ["usuarios"], ["homologacao"]]],
   ].filter(Boolean);
   const hash = location.hash.slice(2).split(/[/?]/)[0];
   const atual = hash === "loja" ? "dashboard" : hash;
@@ -1286,7 +1585,7 @@ async function carregarLojas() {
 
 async function render({ manter = false } = {}) {
   const [rota, param] = location.hash.slice(2).split("?")[0].split("/");
-  const tela = TELAS[rota] && (!["panorama", "usuarios"].includes(rota) || ehAdmin()) ? rota : null;
+  const tela = TELAS[rota] && (!["panorama", "usuarios", "homologacao"].includes(rota) || ehAdmin()) ? rota : null;
   if (!tela) { location.replace("#/inicio"); return; }
   TELAS.mapa._mapa?.remove();
   TELAS.mapa._mapa = null;

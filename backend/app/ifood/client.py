@@ -23,21 +23,69 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import MockCatalogoRemoto
 
+log = logging.getLogger("locus_hub.catalogo")
 BASE_URL = "https://merchant-api.ifood.com.br"
+PARALELO = 6  # chamadas simultaneas no lote: 100 itens em poucos segundos sem estourar o rate limit
 TOKEN_MARGEM_S = 300
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
 class ErroIfood(RuntimeError):
-    def __init__(self, msg: str, status: int | None = None):
+    def __init__(self, msg: str, status: int | None = None, codigo: str = "", detalhe: str = ""):
         super().__init__(msg)
         self.status = status
+        self.codigo = codigo  # ex.: CONFLICT, NOT_FOUND, VALIDATION_ERROR
+        self.detalhe = detalhe
+
+    @property
+    def amigavel(self) -> str:
+        return mensagem_amigavel(self)
+
+
+_POR_CODIGO = {
+    "CONFLICT": "Já existe outro item com esse código do PDV nesta loja. Use outro código.",
+    "NOT_FOUND": "O iFood não encontrou este item ou categoria. Clique em Atualizar do iFood e tente de novo.",
+    "VALIDATION_ERROR": "O iFood recusou algum dado do item",
+}
+_POR_STATUS = {
+    400: "O iFood recusou algum dado do item",
+    401: "O acesso ao iFood expirou. Tente de novo; se continuar, avise o administrador.",
+    403: "Esta loja não autorizou a Locus a mexer no cardápio dela no iFood.",
+    404: _POR_CODIGO["NOT_FOUND"],
+    409: _POR_CODIGO["CONFLICT"],
+    413: "Alteração grande demais para uma vez só. Divida em partes menores.",
+    422: "O iFood recusou pela regra do cardápio (preço, mínimo e máximo dos complementos ou categoria de pizza)",
+    429: "O iFood pediu para esperar um pouco. Tente de novo em 1 minuto.",
+}
+
+
+def mensagem_amigavel(e: "ErroIfood") -> str:
+    base = _POR_CODIGO.get((e.codigo or "").upper()) or _POR_STATUS.get(e.status or 0)
+    if base is None:
+        base = "O iFood está instável agora. Tente de novo em alguns minutos." if (e.status or 500) >= 500 else str(e)
+    if e.detalhe and base.endswith(("item", "pizza)")):
+        return f"{base}: {e.detalhe}"
+    return base if base.endswith(".") else base + "."
+
+
+def _erro_da_resposta(metodo: str, caminho: str, r: "httpx.Response") -> "ErroIfood":
+    codigo, detalhe = "", ""
+    try:
+        d = r.json()
+        d = d.get("error", d) if isinstance(d, dict) else {}
+        codigo = str(d.get("code") or d.get("error_code") or "")
+        detalhe = str(d.get("message") or d.get("details") or "")[:200]
+    except Exception:
+        pass
+    return ErroIfood(f"{metodo} {caminho} -> {r.status_code}: {r.text[:300]}", r.status_code, codigo, detalhe)
 
 
 @dataclass
@@ -56,6 +104,8 @@ class CatalogoProvider(Protocol):
     def definir_estoque(self, merchant_id: str, estoques: list[tuple[str, int]]) -> None: ...
     def ler_estoque(self, merchant_id: str, product_ids: list[str]) -> dict[str, int | None]: ...
     def remover_estoque(self, merchant_id: str, product_ids: list[str]) -> None: ...
+    def criar_categoria(self, merchant_id: str, nome: str) -> str: ...
+    def atualizar_canal(self, merchant_id: str, item_id: str, contexto: str, preco: float | None, status: str | None) -> None: ...
 
 
 # ---------------------------------------------------------------------------
@@ -93,6 +143,8 @@ class MockCatalogo:
         linhas = self.db.scalars(select(MockCatalogoRemoto).where(MockCatalogoRemoto.merchant_id == merchant_id))
         saida = []
         for l in linhas:
+            if "_categoria" in l.payload:
+                continue  # categoria vazia: no iFood real ela nao vem na listagem de itens
             p = copy.deepcopy(l.payload)
             p.pop(ESTOQUE_MOCK, None)  # o estoque nao faz parte do item no iFood real
             saida.append(p)
@@ -137,10 +189,59 @@ class MockCatalogo:
         return p[ESTOQUE_MOCK]
 
     def put_item(self, merchant_id: str, payload: dict[str, Any]) -> None:
+        """Cria ou substitui o item (semantica real do PUT: o que nao veio, sumiu)."""
         self._checar_falha()
-        linha = self._linha(merchant_id, payload["item"]["id"])
-        # Semantica real do iFood: SUBSTITUI o item inteiro. O que nao veio, sumiu.
+        item = payload.get("item") or {}
+        for p in payload.get("products") or []:
+            if len(p.get("name") or "") > 100 or len(p.get("description") or "") > 500:
+                raise ErroIfood("titulo/descricao acima do limite", 400, "VALIDATION_ERROR", "título até 100 e descrição até 500 caracteres")
+        if not item.get("categoryId") or not (item.get("price") or {}).get("value"):
+            raise ErroIfood("campo obrigatorio", 400, "VALIDATION_ERROR", "categoria e preço são obrigatórios")
+        cod = item.get("externalCode")
+        for l in self.db.scalars(select(MockCatalogoRemoto).where(MockCatalogoRemoto.merchant_id == merchant_id)):
+            outro = (l.payload.get("item") or {})
+            if cod and outro.get("externalCode") == cod and outro.get("id") != item["id"]:
+                raise ErroIfood("externalCode em uso", 409, "CONFLICT")
+        try:
+            linha = self._linha(merchant_id, item["id"])
+        except ErroIfood:
+            cat = self.db.scalar(select(MockCatalogoRemoto).where(
+                MockCatalogoRemoto.merchant_id == merchant_id, MockCatalogoRemoto.ifood_id == f"categoria:{item['categoryId']}"))
+            existente = next((l for l in self.db.scalars(select(MockCatalogoRemoto).where(MockCatalogoRemoto.merchant_id == merchant_id))
+                              if (l.payload.get("item") or {}).get("categoryId") == item["categoryId"]), None)
+            if cat is None and existente is None:
+                raise ErroIfood("categoria inexistente", 404, "NOT_FOUND")
+            nome_cat = (cat.payload["_categoria"]["name"] if cat else (existente.payload.get("category") or {}).get("name", ""))
+            linha = MockCatalogoRemoto(merchant_id=merchant_id, ifood_id=item["id"], payload={})
+            self.db.add(linha)
+            payload = {**payload, "category": {"id": item["categoryId"], "name": nome_cat}}
+        else:
+            payload = {**payload, "category": linha.payload.get("category") or payload.get("category")}
         linha.payload = copy.deepcopy(payload)
+        self.db.flush()
+
+    def criar_categoria(self, merchant_id: str, nome: str) -> str:
+        self._checar_falha()
+        cid = str(__import__("uuid").uuid4())
+        self.db.add(MockCatalogoRemoto(merchant_id=merchant_id, ifood_id=f"categoria:{cid}",
+                                       payload={"_categoria": {"id": cid, "name": nome, "status": "AVAILABLE"}}))
+        self.db.flush()
+        return cid
+
+    def atualizar_canal(self, merchant_id: str, item_id: str, contexto: str, preco: float | None, status: str | None) -> None:
+        self._checar_falha()
+        linha = self._linha(merchant_id, item_id)
+        p = copy.deepcopy(linha.payload)
+        mods = p["item"].setdefault("contextModifiers", [])
+        m = next((m for m in mods if m.get("catalogContext") == contexto), None)
+        if m is None:
+            m = {"catalogContext": contexto}
+            mods.append(m)
+        if preco is not None:
+            m["price"] = {"value": round(float(preco), 2)}
+        if status is not None:
+            m["status"] = status
+        linha.payload = p
         self.db.flush()
 
     def atualizar_preco_lote(self, merchant_id: str, precos: list[tuple[str, float]]) -> None:
@@ -224,17 +325,24 @@ class IfoodCatalogo:
         ultimo: httpx.Response | None = None
         for n in range(tentativas):
             h = {"Authorization": f"Bearer {self._token()}", **extra}
-            ultimo = self.http.request(metodo, caminho, headers=h, **kw)
+            try:
+                ultimo = self.http.request(metodo, caminho, headers=h, **kw)
+            except httpx.TimeoutException:
+                if n == tentativas - 1:
+                    raise ErroIfood(f"{metodo} {caminho} -> timeout", 504)
+                time.sleep(min(2**n, 8))
+                continue
             if ultimo.status_code == 401:
                 _token_cache.token = None
                 continue
-            if ultimo.status_code in RETRY_STATUS:
+            if ultimo.status_code in RETRY_STATUS and n < tentativas - 1:
                 time.sleep(min(2**n, 8))
                 continue
             break
         assert ultimo is not None
         if ultimo.status_code >= 400:
-            raise ErroIfood(f"{metodo} {caminho} -> {ultimo.status_code}: {ultimo.text[:300]}", ultimo.status_code)
+            log.warning("catalogo %s %s -> %s", metodo, caminho, ultimo.status_code)
+            raise _erro_da_resposta(metodo, caminho, ultimo)
         return ultimo.json() if ultimo.content else None
 
     # -- catalogo --
@@ -280,31 +388,54 @@ class IfoodCatalogo:
         corpo = {k: v for k, v in payload.items() if k != "category"}
         self._req("PUT", f"/catalog/v2.0/merchants/{merchant_id}/items", json=corpo)
 
-    def atualizar_preco_lote(self, merchant_id: str, precos: list[tuple[str, float]]) -> None:
-        if settings.ifood_item_write_legacy:
-            for ifood_id, valor in precos:
-                self._req(
-                    "PATCH", f"/catalog/v2.0/merchants/{merchant_id}/items/price",
-                    json={"itemId": ifood_id, "price": {"value": valor}},
-                )
+    def _em_paralelo(self, chamadas: list[tuple[str, str, dict]]) -> None:
+        """Dispara as chamadas com ate PARALELO simultaneas. Falha de uma nao esconde as outras."""
+        if not chamadas:
             return
-        self._req(
-            "PATCH", f"/catalog/v2.0/merchants/{merchant_id}/items/price",
-            json=[{"itemId": i, "price": {"value": v}} for i, v in precos],
-        )
+        self._token()  # pega o token uma vez antes de abrir as threads
+        erros: list[ErroIfood] = []
+
+        def um(c):
+            try:
+                self._req(c[0], c[1], json=c[2])
+            except ErroIfood as e:
+                erros.append(e)
+
+        with ThreadPoolExecutor(max_workers=min(PARALELO, len(chamadas))) as ex:
+            list(ex.map(um, chamadas))
+        if erros:
+            raise erros[0]
+
+    # PATCH /items/price e /items/status recebem UM item por chamada (Endpoints, dez/2026).
+    # O lote e feito em paralelo. IFOOD_ITEM_WRITE_LEGACY=1 volta ao envio em lista.
+    def atualizar_preco_lote(self, merchant_id: str, precos: list[tuple[str, float]]) -> None:
+        caminho = f"/catalog/v2.0/merchants/{merchant_id}/items/price"
+        if settings.ifood_item_write_legacy:
+            self._req("PATCH", caminho, json=[{"itemId": i, "price": {"value": v}} for i, v in precos])
+            return
+        self._em_paralelo([("PATCH", caminho, {"itemId": i, "price": {"value": round(float(v), 2)}}) for i, v in precos])
 
     def atualizar_status_lote(self, merchant_id: str, status: list[tuple[str, str]]) -> None:
+        caminho = f"/catalog/v2.0/merchants/{merchant_id}/items/status"
         if settings.ifood_item_write_legacy:
-            for ifood_id, st in status:
-                self._req(
-                    "PATCH", f"/catalog/v2.0/merchants/{merchant_id}/items/status",
-                    json={"itemId": ifood_id, "status": st},
-                )
+            self._req("PATCH", caminho, json=[{"itemId": i, "status": s} for i, s in status])
             return
-        self._req(
-            "PATCH", f"/catalog/v2.0/merchants/{merchant_id}/items/status",
-            json=[{"itemId": i, "status": s} for i, s in status],
-        )
+        self._em_paralelo([("PATCH", caminho, {"itemId": i, "status": s}) for i, s in status])
+
+    def atualizar_canal(self, merchant_id: str, item_id: str, contexto: str, preco: float | None, status: str | None) -> None:
+        base = f"/catalog/v2.0/merchants/{merchant_id}/items"
+        if preco is not None:
+            self._req("PATCH", f"{base}/price", json={"itemId": item_id, "priceByCatalog": [{"value": round(float(preco), 2), "catalogContext": contexto}]})
+        if status is not None:
+            self._req("PATCH", f"{base}/status", json={"itemId": item_id, "statusByCatalog": [{"status": status, "catalogContext": contexto}]})
+
+    def criar_categoria(self, merchant_id: str, nome: str) -> str:
+        d = self._req("POST", f"/catalog/v2.0/merchants/{merchant_id}/categories",
+                      json={"name": nome, "status": "AVAILABLE", "template": "DEFAULT"}) or {}
+        cid = d.get("id") or d.get("categoryId")
+        if not cid:
+            raise ErroIfood("O iFood não devolveu o código da categoria criada", 502)
+        return cid
 
     def status_loja(self, merchant_id: str) -> StatusLoja | None:
         dados = self._req("GET", f"/merchant/v1.0/merchants/{merchant_id}/status")
@@ -326,10 +457,10 @@ class IfoodCatalogo:
     # -- estoque (Catalogo v2 > Inventory) --
     # POST /inventory {productId, amount} cria ou sobrescreve; GET /inventory/{productId} le
     # (404 = produto sem controle de estoque); POST /inventory/batchDelete {productIds} remove.
-    # Conferir na homologacao: o campo e `amount` (a documentacao antiga mostra `quantity`).
+    # O guia de disponibilidade (dez/2026) usa `quantity`; a leitura aceita `quantity` ou `amount`.
     def definir_estoque(self, merchant_id: str, estoques: list[tuple[str, int]]) -> None:
         for pid, qtd in estoques:
-            self._req("POST", f"/catalog/v2.0/merchants/{merchant_id}/inventory", json={"productId": pid, "amount": int(qtd)})
+            self._req("POST", f"/catalog/v2.0/merchants/{merchant_id}/inventory", json={"productId": pid, "quantity": int(qtd)})
 
     def ler_estoque(self, merchant_id: str, product_ids: list[str]) -> dict[str, int | None]:
         saida: dict[str, int | None] = {}

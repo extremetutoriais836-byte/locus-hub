@@ -62,6 +62,27 @@ O gestor escreve o que quer, no painel (**Campanhas isca**) ou no WhatsApp: "na 
 - **Pelo WhatsApp**: o gestor manda a frase para o número da Locus ou escreve no grupo da loja (aí não precisa dizer a loja) e é executado na hora. Se o **lojista** pedir um limite no grupo, vira pedido que o gestor aprova, como os outros.
 - **Conferir na homologação**: os caminhos de estoque (`/inventory`, `/inventory/{productId}`, `/inventory/batchDelete`) e o campo `amount` vêm do OpenAPI público do Catálogo v2; ainda não foram exercitados contra loja real. Na demonstração há "+1 venda (teste)" para ver a pausa acontecer.
 
+### Homologação no iFood (BI e Catálogo)
+
+Regras lidas na documentação do iFood Developer em 17/12/2026.
+
+**Vendas no iFood (BI, módulo Analytics)** · tela *Vendas no iFood* (`GET /api/lojas/{id}/vendas`)
+- `POST /analytics/v1.0/merchants/{id}/orders/kpis`, dados até ontem (D-1), sempre agregados.
+- Mostra faturamento (GMV) e sem entrega, pedidos, ticket médio, cancelados e taxa, e distribuições por situação, canal, pagamento, quem entrega, dia e hora; seletor de período.
+- Token renovado 10 min antes de vencer; retry com backoff só em 429/5xx; erros 400/401/403/404/429 viram mensagem em português; corpo validado antes de sair (agregação obrigatória, período, enum do groupBy, sem duplicados).
+- Homologação: é um assistente no portal (Homologação › Nova homologação), sem vídeo. A tela admin *Homologação iFood* (`GET /api/homologacao/bi`) roda a consulta do exemplo oficial na loja de teste e mostra os números que o assistente pede (totalItems, totalPages, registros da 1ª página, pedidos e GMV de concluídos e cancelados, consolidado), com botão de copiar.
+- Variáveis: `VENDAS_PROVIDER=ifood`, `IFOOD_BI_CLIENT_ID`, `IFOOD_BI_CLIENT_SECRET` (o app de BI tem chave própria), `IFOOD_BI_HOMOLOGACAO=1` (envia `x-request-homologation: true`), `IFOOD_LOJA_TESTE` (merchant ID padrão).
+
+**Catálogo** · tela *Cardápio*
+- *+ Categoria* (`POST /api/lojas/{id}/categorias` → `POST /categories`).
+- *+ Novo item* (`POST /api/lojas/{id}/itens` → `PUT /items`): nome ≤ 100, descrição ≤ 500, preço > 0, código do PDV (gerado se vazio), grupos de complementos com mínimo/máximo e opções com preço, preço e situação por canal (`contextModifiers`: Cardápio digital = WHITELABEL, Consumo no local = INDOOR) e horário de venda (`shifts`). IDs em UUID v4. Tudo validado na tela e no servidor antes de sair.
+- *Canais e horário* em cada item (`PUT /api/itens/{id}/canais`): só canais usa `PATCH /items/price|status` com `priceByCatalog`/`statusByCatalog`; com horário, reenvia o item completo partindo do `raw` (não perde complementos).
+- Lote de preço e de status: um item por chamada (formato da página Endpoints), até 6 em paralelo; 120 itens saem em poucos segundos. `IFOOD_ITEM_WRITE_LEGACY=1` volta ao envio em lista.
+- Erros do iFood (CONFLICT, NOT_FOUND, VALIDATION_ERROR, 4xx/5xx) viram mensagem clara na tela; timeout e 5xx têm retry com backoff, 4xx não.
+- Estoque: o guia de disponibilidade de dez/2026 usa `quantity` (antes `amount`); a leitura aceita os dois.
+- Loja de teste: o admin coloca no painel pela tela *Homologação iFood* (`POST /api/homologacao/loja-teste`), já conectada e sincronizada.
+- A conferir no chamado: a documentação mostra três formatos diferentes para preço/status em lote e não detalha `shifts`.
+
 ### Regras de produto
 
 - **Isolamento de carteira**: aplicado no servidor em toda consulta (`app/escopo.py`). Admin vê tudo; gestor só as lojas dele; leitura vê a carteira do gestor ao qual está vinculado. Loja de outra carteira responde 404.

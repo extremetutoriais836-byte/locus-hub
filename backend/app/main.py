@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .db import Base, SessionLocal, engine
-from .routers import auth, avisos, campanhas, cardapio, onboarding, painel, pedidos, setup, sync, usuarios
+from .routers import auth, avisos, campanhas, cardapio, onboarding, painel, pedidos, setup, sync, usuarios, vendas
 from .sync import sincronizar_lote
 
 log = logging.getLogger("locus_hub")
@@ -46,7 +46,7 @@ app = FastAPI(title="Locus Hub", version="2.0.0", lifespan=lifespan, docs_url="/
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
-for r in (auth, painel, cardapio, avisos, onboarding, sync, usuarios, setup, pedidos, campanhas):
+for r in (auth, painel, cardapio, avisos, onboarding, sync, usuarios, setup, pedidos, campanhas, vendas):
     app.include_router(r.router)
 
 
@@ -58,7 +58,7 @@ def health():
             c.exec_driver_sql("select 1")
     except Exception as e:  # diagnostico sem expor a string de conexao
         banco = f"erro: {type(e).__name__}: {str(e).splitlines()[0][:160]}"
-    return {"ok": banco == "ok", "banco": banco, "env": settings.env, "catalogo": settings.catalog_provider, "metricas": settings.metrics_provider}
+    return {"ok": banco == "ok", "banco": banco, "env": settings.env, "catalogo": settings.catalog_provider, "metricas": settings.metrics_provider, "vendas": settings.vendas_provider}
 
 
 if FRONTEND.exists():

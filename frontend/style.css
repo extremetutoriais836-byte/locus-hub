@@ -402,3 +402,36 @@ tr.inativo td { opacity: .55; }
 .barra-isca { height: 8px; border-radius: 999px; background: #ffffff12; overflow: hidden; margin-bottom: 4px; }
 .barra-isca i { display: block; height: 100%; background: var(--azul, #7796F2); border-radius: inherit; transition: width .3s; }
 @media (max-width: 720px) { .isca { grid-template-columns: 1fr; gap: 6px; } .isca-acoes { justify-content: flex-start; } }
+
+/* Vendas no iFood (BI) */
+.dist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.dist li { display: grid; grid-template-columns: minmax(110px, 34%) 1fr auto; gap: 10px; align-items: center; font-size: 14px; }
+.dist-barra { height: 10px; border-radius: 6px; background: var(--cartao-alto); overflow: hidden; }
+.dist-barra i { display: block; height: 100%; background: var(--azul); border-radius: 6px; }
+.dist-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+pre.codigo { background: var(--lateral); border: 1px solid var(--linha); border-radius: 10px; padding: 12px; overflow: auto; max-height: 320px; font-size: 12px; }
+details.cartao summary { cursor: pointer; }
+#form-periodo input[type="date"] { margin-left: 4px; }
+@media (max-width: 700px) { .dist li { grid-template-columns: 1fr auto; } .dist-barra { grid-column: 1 / -1; order: 3; } }
+
+/* Cardápio: criar item, canais e horário */
+.modal.modal-largo { width: min(760px, 100%); }
+.bloco-form { border: 1px solid var(--linha); border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; margin: 0; }
+.bloco-form legend { padding: 0 6px; font-weight: 700; font-size: 13px; color: var(--texto); }
+.linha-dupla { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grupo-comp { border: 1px dashed var(--linha-forte); border-radius: 10px; padding: 10px; display: grid; gap: 8px; }
+.linha-grupo { display: grid; grid-template-columns: 1fr 90px 90px auto; gap: 8px; align-items: end; }
+.linha-opcao { display: grid; grid-template-columns: 1fr 150px auto; gap: 8px; align-items: center; margin-bottom: 6px; }
+.linha-canal { display: grid; grid-template-columns: 140px 150px 1fr; gap: 10px; align-items: center; }
+.linha-horario { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 6px 0; }
+.linha-horario .dias { display: flex; gap: 4px; flex-wrap: wrap; }
+.linha-horario .dias label { display: inline-flex; gap: 4px; align-items: center; font-weight: 600; padding: 4px 8px; border: 1px solid var(--linha); border-radius: 8px; }
+.linha-horario input[type="checkbox"], .bloco-form input[type="radio"] { width: auto; }
+[data-conta] { justify-self: end; margin-top: -8px; }
+[data-conta].erro { color: var(--critico); }
+.item .meta.link { display: inline-block; margin-top: 4px; font-size: 13px; }
+@media (max-width: 640px) { .linha-dupla, .linha-grupo, .linha-canal { grid-template-columns: 1fr; } }
+.modal .linha-horario label { display: inline-flex; align-items: center; gap: 6px; }
+.modal .linha-horario input[type="time"] { width: auto; }
+.modal .bloco-form .linha-check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.item button.link.meta { color: var(--azul); font-weight: 600; }
