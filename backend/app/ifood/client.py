@@ -33,6 +33,8 @@ from ..models import MockCatalogoRemoto
 
 log = logging.getLogger("locus_hub.catalogo")
 BASE_URL = "https://merchant-api.ifood.com.br"
+# O firewall do iFood recusa o agente padrão de bibliotecas Python (python-httpx).
+HEADERS_PADRAO = {"User-Agent": "LocusHub/1.0 (+https://locus-hub.vercel.app)", "Accept": "application/json"}
 PARALELO = 6  # chamadas simultaneas no lote: 100 itens em poucos segundos sem estourar o rate limit
 TOKEN_MARGEM_S = 300
 RETRY_STATUS = {429, 500, 502, 503, 504}
@@ -298,7 +300,7 @@ _MAPA_STATUS = {
 
 class IfoodCatalogo:
     def __init__(self, client: httpx.Client | None = None):
-        self.http = client or httpx.Client(base_url=BASE_URL, timeout=20)
+        self.http = client or httpx.Client(base_url=BASE_URL, timeout=20, headers=HEADERS_PADRAO)
 
     # -- auth --
     def _token(self) -> str:
@@ -308,11 +310,12 @@ class IfoodCatalogo:
             "/authentication/v1.0/oauth/token",
             data={
                 "grantType": "client_credentials",
-                "clientId": settings.ifood_client_id,
-                "clientSecret": settings.ifood_client_secret,
+                "clientId": settings.ifood_client_id.strip(),
+                "clientSecret": settings.ifood_client_secret.strip(),
             },
         )
         if r.status_code != 200:
+            log.warning("token iFood recusado: %s %s", r.status_code, r.text[:300].replace("\n", " "))
             raise ErroIfood(f"Falha ao autenticar no iFood ({r.status_code})", r.status_code)
         dados = r.json()
         _token_cache.token = dados["accessToken"]

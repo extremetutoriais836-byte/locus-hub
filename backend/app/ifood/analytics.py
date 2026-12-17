@@ -25,6 +25,7 @@ from typing import Any, Protocol
 import httpx
 
 from ..config import settings
+from .client import HEADERS_PADRAO
 
 log = logging.getLogger("locus_hub.vendas")
 
@@ -286,10 +287,10 @@ MENSAGENS = {
 
 class IfoodAnalytics:
     def __init__(self, client: httpx.Client | None = None, dormir=time.sleep):
-        self.http = client or httpx.Client(base_url=BASE_URL, timeout=30)
+        self.http = client or httpx.Client(base_url=BASE_URL, timeout=30, headers=HEADERS_PADRAO)
         self.dormir = dormir
-        self.client_id = settings.ifood_bi_client_id or settings.ifood_client_id
-        self.client_secret = settings.ifood_bi_client_secret or settings.ifood_client_secret
+        self.client_id = (settings.ifood_bi_client_id or settings.ifood_client_id).strip()
+        self.client_secret = (settings.ifood_bi_client_secret or settings.ifood_client_secret).strip()
         self.homologacao = settings.ifood_bi_homologacao
 
     def _token(self) -> str:
@@ -302,7 +303,7 @@ class IfoodAnalytics:
             data={"grantType": "client_credentials", "clientId": self.client_id, "clientSecret": self.client_secret},
         )
         if r.status_code != 200:
-            log.warning("token iFood BI recusado: %s", r.status_code)
+            log.warning("token iFood BI recusado: %s %s", r.status_code, r.text[:300].replace("\n", " "))
             raise ErroVendas("O iFood recusou a chave do app. Avise o administrador.", 401)
         dados = r.json()
         _token.valor = dados["accessToken"]
