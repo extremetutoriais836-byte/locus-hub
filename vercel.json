@@ -1,7 +1,15 @@
 {
+  "regions": ["gru1"],
+  "outputDirectory": "frontend",
   "functions": {
-    "api/index.py": { "includeFiles": "{backend,frontend}/**", "maxDuration": 60 }
+    "api/index.py": { "includeFiles": "backend/**", "maxDuration": 60 }
   },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/static/(.*)", "destination": "/$1" }
+  ],
+  "headers": [
+    { "source": "/static/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+  ],
   "crons": [{ "path": "/api/cron/sync", "schedule": "0 9 * * *" }]
 }

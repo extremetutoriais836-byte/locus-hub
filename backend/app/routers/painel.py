@@ -100,7 +100,7 @@ def lojas(db: Session = Depends(get_db), u: Usuario = Depends(qualquer_papel)):
 
 
 @router.get("/lojas/{loja_id}")
-def loja_detalhe(loja_id: int, db: Session = Depends(get_db), u: Usuario = Depends(qualquer_papel)):
+def loja_detalhe(loja_id: int, dias: int = Query(30, ge=7, le=180), db: Session = Depends(get_db), u: Usuario = Depends(qualquer_papel)):
     l = loja_ou_404(db, u, loja_id)
     a = metricas.avaliar_lojas(db, [l])[l.id]
     return {
@@ -108,8 +108,11 @@ def loja_detalhe(loja_id: int, db: Session = Depends(get_db), u: Usuario = Depen
         "gestor": l.gestor.nome if l.gestor else None, "status_conexao": l.status_conexao,
         "status_operacao": l.status_operacao, "status_detalhe": l.status_detalhe,
         "horario": {"abre": l.horario_abre, "fecha": l.horario_fecha},
+        "status_texto": STATUS_CURTO.get(l.status_operacao, l.status_operacao),
+        "responsavel": l.responsavel_nome, "whatsapp": l.responsavel_whatsapp,
+        "sincronizada_em": l.sincronizada_em.isoformat() if l.sincronizada_em else None,
         "semaforo": {"nivel": a.nivel, "motivos": a.motivos},
-        "resumo": metricas.resumo_periodo(db, [l.id], 30),
+        "resumo": metricas.resumo_periodo(db, [l.id], dias),
         "serie": metricas.serie_diaria(db, [l.id], 90),
     }
 
