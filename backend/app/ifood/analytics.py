@@ -289,9 +289,16 @@ class IfoodAnalytics:
     def __init__(self, client: httpx.Client | None = None, dormir=time.sleep):
         self.http = client or httpx.Client(base_url=BASE_URL, timeout=30, headers=HEADERS_PADRAO)
         self.dormir = dormir
-        self.client_id = (settings.ifood_bi_client_id or settings.ifood_client_id).strip()
-        self.client_secret = (settings.ifood_bi_client_secret or settings.ifood_client_secret).strip()
         self.homologacao = settings.ifood_bi_homologacao
+        # O app de producao so recebe permissao das lojas depois de homologado
+        # ("No permissions granted to client"). Durante a homologacao as chamadas
+        # saem pelo app de teste (IFOOD_CLIENT_ID), que ja tem Analytics na loja de teste.
+        if self.homologacao and settings.ifood_client_id and settings.ifood_client_secret:
+            self.client_id = settings.ifood_client_id.strip()
+            self.client_secret = settings.ifood_client_secret.strip()
+        else:
+            self.client_id = (settings.ifood_bi_client_id or settings.ifood_client_id).strip()
+            self.client_secret = (settings.ifood_bi_client_secret or settings.ifood_client_secret).strip()
 
     def _token(self) -> str:
         if _token.valido(self.client_id):
@@ -304,6 +311,8 @@ class IfoodAnalytics:
         )
         if r.status_code != 200:
             log.warning("token iFood BI recusado: %s %s", r.status_code, r.text[:300].replace("\n", " "))
+            if r.status_code == 403:
+                raise ErroVendas("O app do iFood ainda não tem permissão em nenhuma loja (só recebe depois de homologado). Avise o administrador.", 403)
             raise ErroVendas("O iFood recusou a chave do app. Avise o administrador.", 401)
         dados = r.json()
         _token.valor = dados["accessToken"]
