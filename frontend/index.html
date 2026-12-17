@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Locus Hub</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="login-card">
+      <div class="marca"><span class="ponto"></span>Locus Hub</div>
+      <p class="sub">Gestão das lojas iFood da Locus</p>
+      <label>E-mail<input name="email" type="email" autocomplete="username" required></label>
+      <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Entrar</button>
+      <p id="login-erro" class="erro"></p>
+    </form>
+  </div>
+
+  <div id="app" class="app hidden">
+    <aside class="lateral">
+      <div class="marca"><span class="ponto"></span>Locus Hub</div>
+      <nav id="nav"></nav>
+      <div class="quem">
+        <div id="quem-nome"></div>
+        <div id="quem-papel" class="papel"></div>
+        <button id="sair" class="link">Sair</button>
+      </div>
+    </aside>
+    <main id="tela" class="tela"></main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script>window.PADRAO_API_BASE = window.PADRAO_API_BASE || "";</script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

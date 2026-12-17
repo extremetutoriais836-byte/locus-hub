@@ -1,0 +1,5 @@
+{
+  "builds": [{ "src": "backend/api/index.py", "use": "@vercel/python", "config": { "includeFiles": ["frontend/**", "backend/app/**"] } }],
+  "routes": [{ "src": "/(.*)", "dest": "backend/api/index.py" }],
+  "crons": [{ "path": "/api/cron/sync", "schedule": "0 9 * * *" }]
+}

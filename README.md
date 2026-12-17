@@ -1,0 +1,74 @@
+# Locus Hub
+
+Painel interno da Locus Company para gerir a operação iFood das lojas clientes.
+Não é PDV: não recebe nem confirma pedido. É a camada de gestão acima disso:
+quem cuida de qual loja, o que mudou no cardápio e qual loja precisa de atenção agora.
+
+> Reconstruído do zero em 17/12/2026 a partir dos documentos "Estado do Locus Hub"
+> (27/08/2026) e "iFood Developer: o que conseguimos fazer" (15/12/2026). O código
+> original ficou em um computador sem acesso.
+
+## O que tem
+
+| Área | Rota(s) | Quem acessa |
+|---|---|---|
+| Login JWT e papéis | `POST /api/auth/login`, `GET /api/auth/me` | todos |
+| Panorama da empresa (KPIs, por gestor, ranking) | `GET /api/panorama` | admin |
+| Dashboard da carteira | `GET /api/dashboard` | todos (recortado) |
+| Fila de trabalho por gravidade | `GET /api/fila` | todos (recortado) |
+| Lojas e detalhe | `GET /api/lojas`, `GET /api/lojas/{id}` | todos (recortado) |
+| Cardápio | `GET /api/lojas/{id}/cardapio`, `PATCH /api/itens/{id}` | leitura vê; admin/gestor editam |
+| Lote de preço e de **status** | `PATCH /api/itens/lote/preco`, `PATCH /api/itens/lote/status` | admin/gestor |
+| Histórico de mutações | `GET /api/lojas/{id}/mutacoes` | todos (recortado) |
+| Central de avisos | `GET /api/avisos`, `POST /api/avisos/{id}/lido`, `POST /api/avisos/lidos` | todos (recortado) |
+| Onboarding | `GET /api/onboarding`, `POST /api/onboarding/{id}/codigo`, `PATCH /api/onboarding/{id}` | todos / admin+gestor / admin |
+| Mapa de calor por UF | `GET /api/mapa-calor` | todos (recortado) |
+| Sincronização | `POST /api/cron/sync` (segredo), `POST /api/sync`, `POST /api/lojas/{id}/sync`, `GET /api/sync/execucoes` | cron / admin / admin+gestor |
+| Usuários e carteiras | `GET/POST/PATCH /api/usuarios`, `PATCH /api/lojas/{id}/gestor` | admin |
+
+Documentação interativa em `/api/docs`.
+
+### Regras de produto
+
+- **Isolamento de carteira**: aplicado no servidor em toda consulta (`app/escopo.py`). Admin vê tudo; gestor só as lojas dele; leitura vê a carteira do gestor ao qual está vinculado. Loja de outra carteira responde 404.
+- **Semáforo que não mente** (`app/metricas.py`): fechada fora do horário é expediente encerrado, não incidente. Queda só conta quando o faturamento dos últimos 7 dias cai 8% **e** fica 1,3 desvio abaixo da média das 12 semanas anteriores daquela loja. Penalidade, repasse bloqueado e PDV desconectado são críticos; pausa é atenção.
+- **Origem da mudança** (`app/sync.py`): o iFood não expõe log de auditoria. Mudanças são detectadas por diff de snapshot; quando batem com uma mutação feita pelo painel viram `LOCUS` com autor, senão `EXTERNO` (sabemos o quê e quando, nunca quem).
+
+### Defeitos do sistema antigo já corrigidos
+
+1. **Edição de item apagava `contextModifiers` e complementos.** O PUT de item do iFood substitui o item inteiro. Agora o payload parte sempre do item completo guardado do iFood e só troca nome/descrição (`app/ifood/payload.py`); se a cópia local estiver incompleta, a edição é recusada (409) em vez de apagar dados. Teste: `tests/test_api.py::test_editar_nome_nao_apaga_complementos_no_ifood`.
+2. **Faltava rota de status em lote**: `PATCH /api/itens/lote/status` (até 500 itens, agrupados por loja numa chamada só ao iFood).
+3. **`JWT_SECRET` com valor padrão**: com `ENV=prod` a API recusa subir sem `JWT_SECRET` (mínimo 32 caracteres) e sem `CRON_SECRET`. Em dev, gera um segredo aleatório por processo.
+4. Cliente iFood: cache de token usa o `expiresIn` real (3h), headers do chamador sobrevivem ao retry, endpoints de escrita atrás de `IFOOD_ITEM_WRITE_LEGACY`.
+
+Toda escrita registra a mutação **antes** do envio; se o iFood recusar, a API devolve 502 com os valores antigos e a tela desfaz a mudança.
+
+## Rodar local
+
+```bash
+cd backend
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+python seed.py                 # cria locus_hub.db com dados fictícios (APAGA o banco)
+uvicorn app.main:app --reload  # http://localhost:8000
+pytest -q                      # 16 testes
+```
+
+Acessos do seed (senha `locus2026`): `isaac@locus.local` (admin), `daniel@locus.local` (gestor), `karolaine@locus.local` (leitura, carteira do Daniel). Os outros gestores seguem o padrão `nome@locus.local`.
+
+O seed gera 160 lojas fictícias (AL 132, SC 28), 7 gestores, 58.400 métricas diárias (12 meses), cardápio com complementos e preços por canal nas lojas conectadas, 214 avisos e 8 mudanças "feitas no Portal" pendentes, que aparecem como EXTERNO na primeira sincronização.
+
+Variáveis em `backend/.env.example`. Com `CATALOG_PROVIDER=mock` tudo funciona sem iFood; `CATALOG_PROVIDER=ifood` usa a API oficial e só funciona depois da homologação.
+
+## Deploy (ainda não executado)
+
+1. **Supabase**: criar projeto, copiar a string do *Connection pooling* em modo Transaction (porta **6543**). Rodar o seed uma vez: `DATABASE_URL=... ENV=prod JWT_SECRET=... CRON_SECRET=... SEED_SENHA=... SEED_CONFIRMAR=1 python seed.py`.
+2. **Vercel**: importar o repositório. Variáveis: `ENV=prod`, `DATABASE_URL`, `JWT_SECRET`, `CRON_SECRET`, `METRICS_PROVIDER=mock`, `CATALOG_PROVIDER=mock` (até homologar), `IFOOD_CLIENT_ID`, `IFOOD_CLIENT_SECRET`. O mesmo app serve API e telas.
+3. **Agendador de 30 min**: o cron do Vercel grátis roda 1x/dia (já em `vercel.json`). O workflow `.github/workflows/sync-30min.yml` chama `/api/cron/sync` a cada 30 min assim que os segredos `LOCUS_HUB_URL` e `CRON_SECRET` existirem no GitHub.
+
+## Pendências conhecidas
+
+- Homologação iFood (Merchant + Catalog) não aberta; nenhuma loja real conectada.
+- Métricas são semeadas (`METRICS_PROVIDER=mock`). Próximo passo: provider de BI/Analytics (`POST /merchants/{id}/orders/kpis`).
+- Interface só em pt-BR; confirmar com o iFood se o critério de idioma se aplica.
+- Endereços de escrita de preço/status do item precisam ser confirmados com o iFood (pergunta 6 do doc de 15/12).

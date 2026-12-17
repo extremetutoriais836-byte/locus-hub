@@ -1,0 +1,18 @@
+# Agendador externo de 30 minutos (o cron gratis do Vercel roda 1x por dia).
+# Fica inerte ate os segredos LOCUS_HUB_URL e CRON_SECRET existirem no repositorio.
+name: sync-30min
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar /api/cron/sync
+        env:
+          URL: ${{ secrets.LOCUS_HUB_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$CRON_SECRET" ]; then echo "Segredos nao configurados; nada a fazer."; exit 0; fi
+          curl -fsS -X POST "$URL/api/cron/sync?lote=40" -H "Authorization: Bearer $CRON_SECRET"
