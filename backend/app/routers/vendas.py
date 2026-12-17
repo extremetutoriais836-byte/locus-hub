@@ -5,13 +5,17 @@ import re
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
 from ..escopo import loja_ou_404
 from ..ifood import analytics
-from ..models import Usuario
+from ..ifood.client import ErroIfood
+from ..models import Loja, Usuario, agora
+from ..sync import sincronizar_loja
 from ..security import qualquer_papel, so_admin
 
 router = APIRouter(prefix="/api", tags=["vendas"])
@@ -84,3 +88,32 @@ def homologacao_bi(
             "loja_teste_padrao": settings.ifood_loja_teste,
         },
     }
+
+
+class LojaTesteIn(BaseModel):
+    merchant_id: str = Field(min_length=8, max_length=64)
+    nome: str = Field("Loja de teste iFood", min_length=1, max_length=120)
+
+
+@router.post("/homologacao/loja-teste")
+def loja_teste(dados: LojaTesteIn, db: Session = Depends(get_db), u: Usuario = Depends(so_admin)):
+    """Coloca a loja de teste do iFood no painel (conectada) e puxa o cardapio dela."""
+    mid = dados.merchant_id.strip()
+    if not UUID.match(mid):
+        raise HTTPException(400, "O código da loja deve ser o merchant ID do iFood (letras, números e hífens).")
+    loja = db.scalar(select(Loja).where(Loja.merchant_id == mid))
+    if loja is None:
+        loja = Loja(nome=dados.nome.strip(), merchant_id=mid, uf="SP", cidade="Loja de teste", segmento="Teste iFood")
+        db.add(loja)
+    loja.status_conexao = "conectada"
+    loja.conectada_em = loja.conectada_em or agora()
+    db.commit()
+    aviso = ""
+    try:
+        sincronizar_loja(db, loja)
+        loja.sincronizada_em = agora()
+        db.commit()
+    except ErroIfood as e:
+        db.rollback()
+        aviso = e.amigavel
+    return {"loja_id": loja.id, "nome": loja.nome, "aviso": aviso}

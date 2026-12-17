@@ -579,7 +579,7 @@ const TELAS = {
     const conectada = loja.status_conexao === "conectada";
     const editavel = podeEditar() && conectada;
     el.innerHTML = `<div class="cabeca"><div><h1>Cardápio</h1><p class="sub">${linkLoja(loja.id, loja.nome)} · ${cat.total_itens} itens${cat.pausados ? ` · ${cat.pausados} pausados` : ""}</p></div>
-        <div class="filtros"><select id="sel-loja" aria-label="Trocar de loja">${opcoes}</select>${editavel ? `<button class="sec" id="btn-sync" title="Busca agora o cardápio no iFood">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
+        <div class="filtros"><select id="sel-loja" aria-label="Trocar de loja">${opcoes}</select>${editavel ? `<button id="btn-novo-item">+ Novo item</button><button class="sec" id="btn-nova-cat">+ Categoria</button><button class="sec" id="btn-sync" title="Busca agora o cardápio no iFood">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
       ${!conectada ? `<div class="alerta atencao" style="margin-bottom:14px"><strong>Esta loja ainda não autorizou a Locus no iFood</strong><span>Por isso o cardápio não aparece. <a href="#/onboarding">Gerar o código e enviar ao responsável</a>.</span></div>` : ""}
       ${cat.total_itens ? `<div class="filtros barra-filtros"><input type="search" id="filtro-item" placeholder="Buscar item" aria-label="Buscar item">
         <button class="sec" id="so-pausados" aria-pressed="false">Só pausados${cat.pausados ? ` · ${cat.pausados}` : ""}</button>
@@ -591,6 +591,10 @@ const TELAS = {
         <button class="link" id="lote-limpar">Limpar seleção</button></div>` : ""}
       ${conectada ? '<p class="nota">Toda alteração é registrada com o seu nome antes de ir para o iFood. Se o iFood recusar, a tela volta ao valor anterior. Editar nome ou descrição preserva complementos e preços por canal.</p>' : ""}`;
     $("#sel-loja").addEventListener("change", (e) => (location.hash = `#/cardapio/${e.target.value}`));
+    estado.itensCardapio = new Map(cat.categorias.flatMap((c) => c.itens.map((i) => [String(i.id), i])));
+    $("#btn-nova-cat", el)?.addEventListener("click", () => novaCategoria(loja.id));
+    $("#btn-novo-item", el)?.addEventListener("click", () => novoItem(loja.id, cat.categorias));
+    $$("[data-canais]", el).forEach((b) => b.addEventListener("click", () => canaisItem(estado.itensCardapio.get(b.closest("[data-item]").dataset.item))));
     let soPausados = false;
     const filtrar = () => {
       const f = ($("#filtro-item")?.value || "").trim().toLowerCase();
@@ -1033,12 +1037,163 @@ const TELAS = {
 
 // ---------- cardápio: itens ----------
 const CANAL = { WHITELABEL: "site da loja", INDOOR: "consumo no local", DEFAULT: "iFood" };
+// ---------- cardápio: criar categoria e item, canais e horário ----------
+const DIAS_SEMANA = [["monday", "Seg"], ["tuesday", "Ter"], ["wednesday", "Qua"], ["thursday", "Qui"], ["friday", "Sex"], ["saturday", "Sáb"], ["sunday", "Dom"]];
+const contador = (id, max) => `<span class="nota" data-conta="${id}" data-max="${max}"></span>`;
+function ligarContadores(raiz) {
+  $$("[data-conta]", raiz).forEach((s) => {
+    const campo = $("#" + s.dataset.conta, raiz);
+    const atualizar = () => { const n = campo.value.length, m = Number(s.dataset.max); s.textContent = `${n}/${m}`; s.classList.toggle("erro", n > m); };
+    campo.addEventListener("input", atualizar); atualizar();
+  });
+}
+function erroModal(msg) { const e = $(".modal [data-erro]"); if (e) { e.textContent = msg; e.classList.toggle("hidden", !msg); if (msg) e.scrollIntoView({ block: "nearest" }); } }
+
+function htmlHorarios(horarios) {
+  const linhas = horarios?.length ? horarios : [{ dias: DIAS_SEMANA.map(([d]) => d), inicio: "11:00", fim: "23:00" }];
+  const restrito = !!horarios?.length;
+  return `<fieldset class="bloco-form"><legend>Quando o item aparece</legend>
+    <label class="linha-check"><input type="radio" name="hor-modo" value="sempre" ${restrito ? "" : "checked"}> Sempre que a loja estiver aberta</label>
+    <label class="linha-check"><input type="radio" name="hor-modo" value="restrito" ${restrito ? "checked" : ""}> Só em alguns dias e horários</label>
+    <div data-horarios class="${restrito ? "" : "hidden"}">${linhas.map(linhaHorario).join("")}<button type="button" class="link" data-add-horario>+ Outro horário</button></div></fieldset>`;
+}
+function linhaHorario(h) {
+  return `<div class="linha-horario" data-horario><div class="dias">${DIAS_SEMANA.map(([d, r]) => `<label><input type="checkbox" value="${d}" ${h.dias.includes(d) ? "checked" : ""}>${r}</label>`).join("")}</div>
+    <label class="nota">das <input type="time" data-ini value="${h.inicio}"></label><label class="nota">às <input type="time" data-fim value="${h.fim}"></label><button type="button" class="link" data-rem title="Remover este horário">Remover</button></div>`;
+}
+function ligarHorarios(raiz) {
+  $$("[name=hor-modo]", raiz).forEach((r) => r.addEventListener("change", () => $("[data-horarios]", raiz).classList.toggle("hidden", r.value === "sempre" && r.checked)));
+  raiz.addEventListener("click", (e) => {
+    if (e.target.closest("[data-add-horario]")) e.target.closest("[data-add-horario]").insertAdjacentHTML("beforebegin", linhaHorario({ dias: [], inicio: "11:00", fim: "15:00" }));
+    if (e.target.closest("[data-horario] [data-rem]")) e.target.closest("[data-horario]").remove();
+  });
+}
+function lerHorarios(raiz) {
+  if ($("[name=hor-modo]:checked", raiz).value === "sempre") return [];
+  return $$("[data-horario]", raiz).map((l) => ({ dias: $$(".dias input:checked", l).map((c) => c.value), inicio: $("[data-ini]", l).value, fim: $("[data-fim]", l).value }));
+}
+
+function htmlCanais(item) {
+  const atual = Object.fromEntries((item?.canais_detalhe || []).map((c) => [c.contexto, c]));
+  return `<fieldset class="bloco-form"><legend>Preço e situação em outros canais ${dica("Entrega pelo iFood usa o preço principal. Aqui você muda só o cardápio digital da loja ou o consumo no local. Deixe em branco para seguir o preço principal.")}</legend>
+    ${[["WHITELABEL", "Cardápio digital"], ["INDOOR", "Consumo no local"]].map(([k, r]) => `<div class="linha-canal" data-canal="${k}"><b>${r}</b>
+      <span class="campo-preco"><span>R$</span><input type="number" step="0.01" min="0.01" inputmode="decimal" data-cpreco value="${atual[k]?.preco ?? ""}" placeholder="igual" aria-label="Preço em ${r}"></span>
+      <select data-cstatus aria-label="Situação em ${r}"><option value="">Igual à entrega</option><option value="AVAILABLE" ${atual[k]?.status === "AVAILABLE" ? "selected" : ""}>À venda</option><option value="UNAVAILABLE" ${atual[k]?.status === "UNAVAILABLE" ? "selected" : ""}>Pausado</option></select></div>`).join("")}</fieldset>`;
+}
+function lerCanais(raiz) {
+  return $$("[data-canal]", raiz).map((l) => ({ contexto: l.dataset.canal, preco: $("[data-cpreco]", l).value ? Number($("[data-cpreco]", l).value) : null, status: $("[data-cstatus]", l).value || null })).filter((c) => c.preco != null || c.status);
+}
+
+function htmlGrupo() {
+  return `<div class="grupo-comp" data-grupo><div class="linha-grupo"><label>Nome do grupo<input data-gnome maxlength="100" placeholder="Ex.: Escolha a bebida"></label>
+    <label><span>Mínimo ${dica("Quantas opções o cliente é obrigado a escolher. 0 = opcional.")}</span><input type="number" data-gmin min="0" value="0"></label><label>Máximo<input type="number" data-gmax min="1" value="1"></label>
+    <button type="button" class="link" data-rem-grupo>Remover grupo</button></div>
+    <div data-opcoes>${htmlOpcao()}${htmlOpcao()}</div><button type="button" class="link" data-add-opcao>+ Opção</button></div>`;
+}
+const htmlOpcao = () => `<div class="linha-opcao" data-opcao><input data-onome maxlength="100" placeholder="Nome da opção" aria-label="Nome da opção"><span class="campo-preco"><span>+ R$</span><input type="number" step="0.01" min="0" data-opreco value="0" aria-label="Preço adicional"></span><button type="button" class="link" data-rem-opcao aria-label="Remover opção">×</button></div>`;
+function ligarGrupos(raiz) {
+  raiz.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.closest("[data-add-grupo]")) $("[data-grupos]", raiz).insertAdjacentHTML("beforeend", htmlGrupo());
+    if (t.closest("[data-rem-grupo]")) t.closest("[data-grupo]").remove();
+    if (t.closest("[data-add-opcao]")) $("[data-opcoes]", t.closest("[data-grupo]")).insertAdjacentHTML("beforeend", htmlOpcao());
+    if (t.closest("[data-rem-opcao]")) t.closest("[data-opcao]").remove();
+  });
+}
+const lerGrupos = (raiz) => $$("[data-grupo]", raiz).map((g) => ({
+  nome: $("[data-gnome]", g).value.trim(), min: Number($("[data-gmin]", g).value || 0), max: Number($("[data-gmax]", g).value || 1),
+  opcoes: $$("[data-opcao]", g).map((o) => ({ nome: $("[data-onome]", o).value.trim(), preco: Number($("[data-opreco]", o).value || 0) })).filter((o) => o.nome),
+}));
+
+// Confere no navegador o mesmo que o servidor confere: nada inválido sai daqui.
+function validarItemTela(d) {
+  if (!d.nome) return "Preencha o nome do item.";
+  if (d.nome.length > 100) return "O nome pode ter no máximo 100 caracteres.";
+  if (d.descricao.length > 500) return "A descrição pode ter no máximo 500 caracteres.";
+  if (!(d.preco > 0)) return "Informe um preço maior que zero.";
+  for (const g of d.complementos) {
+    if (!g.nome) return "Dê um nome a cada grupo de complementos.";
+    if (!g.opcoes.length) return `O grupo “${g.nome}” precisa de pelo menos uma opção.`;
+    if (g.min > g.max || g.max < 1) return `No grupo “${g.nome}”, o mínimo precisa ser menor ou igual ao máximo.`;
+    if (g.min > g.opcoes.length) return `No grupo “${g.nome}”, o mínimo é maior que o número de opções.`;
+  }
+  for (const h of d.horarios || []) {
+    if (!h.dias.length) return "Marque pelo menos um dia em cada horário.";
+    if (!h.inicio || !h.fim || h.inicio >= h.fim) return "Em cada horário, o início precisa ser antes do fim.";
+  }
+  return "";
+}
+
+function novaCategoria(lojaId) {
+  modal(`<h2>Nova categoria</h2><label>Nome da categoria<input id="cat-nome" maxlength="100" placeholder="Ex.: Lanches, Bebidas, Sobremesas"></label>${contador("cat-nome", 100)}
+    <p class="erro hidden" data-erro role="alert"></p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="cat-salvar">Criar no iFood</button></div>`);
+  const f = $(".modal");
+  ligarContadores(f);
+  $("#cat-salvar").addEventListener("click", async (e) => {
+    const nome = $("#cat-nome").value.trim();
+    if (!nome) return erroModal("Preencha o nome da categoria.");
+    e.currentTarget.disabled = true;
+    try { await api(`/api/lojas/${lojaId}/categorias`, { method: "POST", body: { nome } }); fecharModal(); toast(`Categoria “${nome}” criada no iFood. Agora adicione itens nela.`); render({ manter: true }); }
+    catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
+  });
+}
+
+function novoItem(lojaId, categorias, categoriaId) {
+  if (!categorias.length) return novaCategoria(lojaId);
+  modal(`<h2>Novo item</h2>
+    <label>Categoria<select id="it-cat">${categorias.map((c) => `<option value="${c.id}" ${String(c.id) === String(categoriaId) ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></label>
+    <label>Nome<input id="it-nome" maxlength="100" placeholder="Ex.: X-Burger da casa"></label>${contador("it-nome", 100)}
+    <label>Descrição<textarea id="it-desc" maxlength="500" style="min-height:80px" placeholder="O que vem no item"></textarea></label>${contador("it-desc", 500)}
+    <div class="linha-dupla"><label>Preço na entrega<span class="campo-preco"><span>R$</span><input id="it-preco" type="number" step="0.01" min="0.01" inputmode="decimal"></span></label>
+      <label><span>Código do PDV ${dica("Opcional. Se a loja usa sistema de caixa, coloque o código do produto lá. Em branco, o Locus Hub cria um.")}</span><input id="it-cod" maxlength="50" placeholder="automático"></label></div>
+    <fieldset class="bloco-form"><legend>Complementos ${dica("Grupos de escolha, como tamanho, bebida ou adicionais. Cada grupo tem um mínimo (obrigatório) e um máximo de escolhas.")}</legend><div data-grupos></div><button type="button" class="sec" data-add-grupo>+ Grupo de complementos</button></fieldset>
+    ${htmlCanais(null)}${htmlHorarios(null)}
+    <p class="erro hidden" data-erro role="alert"></p>
+    <div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="it-salvar">Criar no iFood</button></div>`);
+  const f = $(".modal");
+  f.classList.add("modal-largo");
+  ligarContadores(f); ligarGrupos(f); ligarHorarios(f);
+  $("#it-salvar").addEventListener("click", async (e) => {
+    const d = {
+      categoria_id: Number($("#it-cat").value), nome: $("#it-nome").value.trim(), descricao: $("#it-desc").value.trim(),
+      preco: Number($("#it-preco").value), codigo: $("#it-cod").value.trim() || null,
+      complementos: lerGrupos(f), canais: lerCanais(f), horarios: lerHorarios(f),
+    };
+    const problema = validarItemTela(d);
+    if (problema) return erroModal(problema);
+    e.currentTarget.disabled = true;
+    try { const it = await api(`/api/lojas/${lojaId}/itens`, { method: "POST", body: d }); fecharModal(); toast(`${it.nome} criado no iFood e já está no cardápio.`); render({ manter: true }); }
+    catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
+  });
+}
+
+function canaisItem(item) {
+  modal(`<h2>Canais e horário · ${esc(item.nome)}</h2><p class="nota">Preço na entrega: <b>${brl(item.preco)}</b>. Complementos e o resto do item continuam como estão.</p>
+    ${htmlCanais(item)}${htmlHorarios(item.horarios)}
+    <p class="erro hidden" data-erro role="alert"></p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="cn-salvar">Salvar no iFood</button></div>`);
+  const f = $(".modal");
+  f.classList.add("modal-largo");
+  ligarHorarios(f);
+  const horAntes = JSON.stringify(item.horarios || []);
+  $("#cn-salvar").addEventListener("click", async (e) => {
+    const canais = lerCanais(f), horarios = lerHorarios(f);
+    for (const c of canais) if (c.preco != null && !(c.preco > 0)) return erroModal("O preço de cada canal precisa ser maior que zero.");
+    const problema = validarItemTela({ nome: "x", descricao: "", preco: 1, complementos: [], horarios });
+    if (problema) return erroModal(problema);
+    e.currentTarget.disabled = true;
+    try {
+      await api(`/api/itens/${item.id}/canais`, { method: "PUT", body: { canais, horarios: JSON.stringify(horarios) === horAntes ? null : horarios } });
+      fecharModal(); toast(`${item.nome}: canais e horário salvos no iFood.`); render({ manter: true });
+    } catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
+  });
+}
+
 function linhaItem(i, editavel) {
   const meta = [i.complementos.length ? plural(i.complementos.length, "grupo de complementos", "grupos de complementos") : "", i.canais.length ? `preço próprio em: ${i.canais.map((c) => CANAL[c] || c.toLowerCase()).join(", ")}` : ""].filter(Boolean).join(" · ");
   const ativo = i.status === "AVAILABLE";
   return `<div class="item ${ativo ? "" : "pausado"}" data-item="${i.id}">
     <div>${editavel ? `<input type="checkbox" data-sel style="width:auto" aria-label="Selecionar ${esc(i.nome)}">` : ""}</div>
-    <div>${editavel ? `<button class="nome link" data-editar title="Editar nome e descrição">${esc(i.nome)}</button>` : `<div class="nome">${esc(i.nome)}</div>`}<span class="pill neutro semponto so-pausado">Pausado</span><div class="meta desc">${esc(i.descricao)}</div>${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</div>
+    <div>${editavel ? `<button class="nome link" data-editar title="Editar nome e descrição">${esc(i.nome)}</button>` : `<div class="nome">${esc(i.nome)}</div>`}<span class="pill neutro semponto so-pausado">Pausado</span><div class="meta desc">${esc(i.descricao)}</div>${meta || i.horarios?.length ? `<div class="meta">${esc(meta)}${i.horarios?.length ? `${meta ? " · " : ""}vende só em alguns horários` : ""}</div>` : ""}${editavel ? `<button class="link meta" data-canais>Canais e horário</button>` : ""}</div>
     <div>${editavel ? `<span class="campo-preco"><span>R$</span><input class="preco" type="number" inputmode="decimal" step="0.01" min="0.01" value="${i.preco.toFixed(2)}" data-preco aria-label="Preço de ${esc(i.nome)}"></span>` : `<div class="num">${brl(i.preco)}</div>`}</div>
     <div>${editavel ? `<button class="sec" data-status style="width:100%">${ativo ? "Pausar" : "Reativar"}</button>` : `<span class="pill ${ativo ? "ok" : "neutro"}">${ativo ? "À venda" : "Pausado"}</span>`}</div></div>`;
 }
@@ -1079,7 +1234,7 @@ function ligarItens(el) {
     $("[data-editar]", linha)?.addEventListener("click", () => {
       const nome = nomeItem();
       const desc = $(".desc", linha).textContent;
-      modal(`<h2>Editar item</h2><label>Nome<input id="ed-nome" maxlength="200" value="${esc(nome)}"></label><label>Descrição<textarea id="ed-desc" maxlength="1000">${esc(desc)}</textarea></label>
+      modal(`<h2>Editar item</h2><label>Nome<input id="ed-nome" maxlength="100" value="${esc(nome)}"></label><label>Descrição<textarea id="ed-desc" maxlength="500">${esc(desc)}</textarea></label>
         <p class="nota">Complementos e preços por canal continuam como estão.</p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="ed-salvar">Salvar no iFood</button></div>`);
       $("#ed-nome").focus();
       $("#ed-salvar").addEventListener("click", async () => {
@@ -1327,6 +1482,8 @@ Object.assign(TELAS, {
         <li>Copie cada número abaixo para o campo de mesmo nome no formulário do iFood.</li></ol>
         <form class="filtros mt" id="form-teste"><label style="flex:1;min-width:260px;display:grid;gap:6px">Código da loja de teste (merchant ID)<input name="mid" value="${esc(mid)}" placeholder="ex.: a1b5e972-a5e3-4d22-a15d-0e8ff3083b41" required></label></form>
         ${seletorPeriodo(inicio, fim)}</div>
+      <div class="cartao mt"><h2>Cardápio da loja de teste</h2><p class="nota">Para gravar os vídeos do Catálogo, coloque a loja de teste no painel. Ela entra conectada, com o cardápio puxado do iFood, e aparece em Cardápio como qualquer outra loja.</p>
+        <div class="acoes" style="justify-content:flex-start"><button class="sec" id="btn-loja-teste">Colocar a loja de teste no painel</button></div></div>
       <div id="hom-corpo" class="mt"></div>`;
     const ir = (i, f) => {
       const m = $("#form-teste", el).mid.value.trim();
@@ -1335,6 +1492,17 @@ Object.assign(TELAS, {
       location.hash = `#/homologacao?loja=${encodeURIComponent(m)}&inicio=${i}&fim=${f}`;
     };
     $("#form-teste", el).addEventListener("submit", (e) => { e.preventDefault(); ir(inicio, fim); });
+    $("#btn-loja-teste", el).addEventListener("click", async (e) => {
+      const m = $("#form-teste", el).mid.value.trim();
+      if (!m) { toast("Cole o código da loja de teste.", true); return; }
+      e.currentTarget.disabled = true;
+      try {
+        const r = await api("/api/homologacao/loja-teste", { method: "POST", body: { merchant_id: m } });
+        estado.lojas = null; cache.clear();
+        toast(r.aviso ? `Loja no painel, mas o cardápio não veio: ${r.aviso}` : "Loja de teste no painel, com o cardápio do iFood.", { erro: !!r.aviso, acao: { rotulo: "Abrir cardápio", fn: () => (location.hash = `#/cardapio/${r.loja_id}`) } });
+      } catch (err) { toast(err.message, true); }
+      e.currentTarget.disabled = false;
+    });
     ligarPeriodo(el, ir);
     const corpo = $("#hom-corpo", el);
     if (!q.get("loja")) { corpo.innerHTML = ""; return; }

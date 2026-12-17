@@ -69,7 +69,10 @@ def sincronizar_loja(db: Session, loja: Loja, provider: CatalogoProvider | None 
             antes = velho.get(ifood_id)
             item = itens.get(ifood_id)
             if antes is None:
-                db.add(Aviso(loja_id=loja.id, tipo="item_novo", titulo=f"Item novo: {atual['nome']}", origem="EXTERNO"))
+                criador = db.scalar(select(Mutacao.usuario_id).where(
+                    Mutacao.loja_id == loja.id, Mutacao.item_id == item.id, Mutacao.campo == "criado")) if item else None
+                db.add(Aviso(loja_id=loja.id, tipo="item_novo", titulo=f"Item novo: {atual['nome']}",
+                             origem="LOCUS" if criador else "EXTERNO", autor_id=criador))
                 gerados += 1
                 continue
             for campo in ("preco", "status", "nome", "descricao"):
