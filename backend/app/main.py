@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .db import Base, SessionLocal, engine
-from .routers import auth, avisos, cardapio, onboarding, painel, sync, usuarios
+from .routers import auth, avisos, cardapio, onboarding, painel, setup, sync, usuarios
 from .sync import sincronizar_lote
 
 log = logging.getLogger("locus_hub")
@@ -43,7 +43,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Locus Hub", version="2.0.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
 
-for r in (auth, painel, cardapio, avisos, onboarding, sync, usuarios):
+for r in (auth, painel, cardapio, avisos, onboarding, sync, usuarios, setup):
     app.include_router(r.router)
 
 

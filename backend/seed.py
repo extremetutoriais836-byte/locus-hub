@@ -136,9 +136,13 @@ def montar_raw(loja_n: int, cat_id: str, cat_nome: str, idx: int, nome: str, pre
 def main():
     if settings.is_prod and not (os.getenv("SEED_SENHA") and os.getenv("SEED_CONFIRMAR") == "1"):
         sys.exit("Em ENV=prod defina SEED_SENHA e SEED_CONFIRMAR=1 (o seed APAGA o banco).")
-    senha = os.getenv("SEED_SENHA", "locus2026")
+    print(popular(recriar=True))
 
-    Base.metadata.drop_all(engine)
+
+def popular(recriar: bool) -> str:
+    senha = os.getenv("SEED_SENHA", "locus2026")
+    if recriar:
+        Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     db = SessionLocal()
     hoje = date.today()
@@ -329,11 +333,12 @@ def main():
         db.add(AvisoLido(aviso_id=a.id, usuario_id=admin.id))
 
     db.commit()
-    print(
+    db.close()
+    return (
         f"Seed ok: {len(lojas)} lojas, {len(gestores)} gestores, {len(metricas)} metricas diarias, "
-        f"{total_itens} itens de catalogo, {len(avisos)} avisos. Senha: {'(SEED_SENHA)' if os.getenv('SEED_SENHA') else senha}"
+        f"{total_itens} itens de catalogo, {len(avisos)} avisos. "
+        f"Acessos: isaac@{DOMINIO} (admin), daniel@{DOMINIO} (gestor), karolaine@{DOMINIO} (leitura)"
     )
-    print(f"Acessos: isaac@{DOMINIO} (admin), daniel@{DOMINIO} (gestor), karolaine@{DOMINIO} (leitura)")
 
 
 if __name__ == "__main__":

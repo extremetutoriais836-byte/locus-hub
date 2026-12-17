@@ -1,5 +1,7 @@
 {
-  "builds": [{ "src": "backend/api/index.py", "use": "@vercel/python", "config": { "includeFiles": ["frontend/**", "backend/app/**"] } }],
-  "routes": [{ "src": "/(.*)", "dest": "backend/api/index.py" }],
+  "functions": {
+    "api/index.py": { "includeFiles": "{backend,frontend}/**", "maxDuration": 60 }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
   "crons": [{ "path": "/api/cron/sync", "schedule": "0 9 * * *" }]
 }

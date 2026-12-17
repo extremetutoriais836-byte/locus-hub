@@ -60,10 +60,11 @@ O seed gera 160 lojas fictícias (AL 132, SC 28), 7 gestores, 58.400 métricas d
 
 Variáveis em `backend/.env.example`. Com `CATALOG_PROVIDER=mock` tudo funciona sem iFood; `CATALOG_PROVIDER=ifood` usa a API oficial e só funciona depois da homologação.
 
-## Deploy (ainda não executado)
+## Deploy
 
-1. **Supabase**: criar projeto, copiar a string do *Connection pooling* em modo Transaction (porta **6543**). Rodar o seed uma vez: `DATABASE_URL=... ENV=prod JWT_SECRET=... CRON_SECRET=... SEED_SENHA=... SEED_CONFIRMAR=1 python seed.py`.
-2. **Vercel**: importar o repositório. Variáveis: `ENV=prod`, `DATABASE_URL`, `JWT_SECRET`, `CRON_SECRET`, `METRICS_PROVIDER=mock`, `CATALOG_PROVIDER=mock` (até homologar), `IFOOD_CLIENT_ID`, `IFOOD_CLIENT_SECRET`. O mesmo app serve API e telas.
+1. **Supabase**: as tabelas ficam no schema `locus` (fora do `public`, que a API REST do Supabase expõe), acessado por um papel próprio `locus_app`. `DATABASE_URL` usa o pooler em modo Transaction (porta **6543**), usuário `locus_app.<ref-do-projeto>`.
+2. **Vercel**: entrada em `api/index.py`; o mesmo app serve API e telas. Variáveis: `ENV=prod`, `DATABASE_URL`, `DB_SCHEMA=locus`, `JWT_SECRET`, `CRON_SECRET`, `SEED_SENHA`, `METRICS_PROVIDER=mock`, `CATALOG_PROVIDER=mock` (até homologar), `IFOOD_CLIENT_ID`, `IFOOD_CLIENT_SECRET`.
+3. **Carga inicial**: com `SETUP_ENABLED=1`, `GET /api/setup` cria as tabelas e popula o banco, só se ele estiver vazio. Depois remova `SETUP_ENABLED`.
 3. **Agendador de 30 min**: o cron do Vercel grátis roda 1x/dia (já em `vercel.json`). O workflow `.github/workflows/sync-30min.yml` chama `/api/cron/sync` a cada 30 min assim que os segredos `LOCUS_HUB_URL` e `CRON_SECRET` existirem no GitHub.
 
 ## Pendências conhecidas
