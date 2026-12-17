@@ -71,6 +71,8 @@ const ICONES = {
   mao: '<path d="M12 21a8 8 0 0 1-8-8V8a1.5 1.5 0 0 1 3 0v4V5.5a1.5 1.5 0 0 1 3 0V11 4.5a1.5 1.5 0 0 1 3 0V11 6.5a1.5 1.5 0 0 1 3 0V13l1.3-1.7a1.6 1.6 0 0 1 2.6 1.9L17 19a5 5 0 0 1-5 2Z"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   isca: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+  vendas: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+  homologacao: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM8.5 12l2.5 2.5 5-5"/>',
 };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONES[n] || ""}</svg>`;
 
@@ -512,7 +514,7 @@ const TELAS = {
     el.innerHTML = `<div data-cartao="${l.id}">
       <div class="cabeca loja-cabeca"><div>
         <h1>${esc(l.nome)}</h1><div class="meta"><span class="pill ${l.nivel}">${NIVEL[l.nivel]}</span><span class="pill neutro semponto">${esc(l.status_texto)}</span><span class="sec-txt">${esc(l.segmento)} · ${esc(l.cidade)}/${esc(l.uf)}${l.gestor && estado.usuario.papel !== "gestor" ? " · gestor: " + esc(l.gestor) : ""}</span></div></div>
-        <div class="filtros"><a class="botao sec" href="#/cardapio/${l.id}">${ico("cardapio")} Cardápio</a>
+        <div class="filtros"><a class="botao sec" href="#/vendas/${l.id}">${ico("vendas")} Vendas no iFood</a><a class="botao sec" href="#/cardapio/${l.id}">${ico("cardapio")} Cardápio</a>
         ${editavel ? `<button class="sec" id="btn-sync" title="Busca agora no iFood o cardápio e a situação desta loja">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
       <div class="alerta ${l.nivel}"><strong>${ok ? "Tudo certo com esta loja" : l.passos.length > 1 ? `Esta loja precisa de atenção por ${l.passos.length} motivos` : "Por que esta loja precisa de atenção"}</strong>
         ${ok ? '<span class="sec-txt">Vendas dentro do normal dela, cancelamento e nota no esperado, sem problema de operação.</span>' : passosHtml(l.passos)}
@@ -1230,15 +1232,144 @@ function carregarLeaflet() {
 }
 
 // ---------- navegação ----------
-const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp", campanhas: "Campanhas isca" });
-const ICONE_ROTA = { inicio: "inicio", pedidos: "whats", campanhas: "isca" };
+// ---------- vendas no iFood (módulo BI) ----------
+const ROTULOS_VENDAS = {
+  salesChannel: { titulo: "Por canal de venda", dica: "Onde o cliente fez o pedido.", v: { IFOOD: "App do iFood", DIGITAL_CATALOG: "Cardápio digital", POS: "Balcão (PDV)" } },
+  paymentMethod: { titulo: "Por forma de pagamento", v: { CREDIT: "Crédito", DEBIT: "Débito", PIX: "Pix", CASH: "Dinheiro", MEAL_VOUCHER: "Vale-refeição", FOOD_VOUCHER: "Vale-alimentação", DIGITAL_WALLET: "Carteira digital", VOUCHER: "Vale", OTHER: "Outros" } },
+  deliveredBy: { titulo: "Por quem entrega", v: { IFOOD_DELIVERY: "Entregador do iFood", MERCHANT_DELIVERY: "Entrega própria", DINE_IN: "Consumo no local", TAKEOUT: "Retirada" } },
+  orderStatus: { titulo: "Por situação do pedido", v: { CONCLUDED: "Concluídos", CANCELLED: "Cancelados" } },
+  dayOfWeek: { titulo: "Por dia da semana", ordem: "chave", v: { 1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado", 7: "Domingo" } },
+  orderCreationHour: { titulo: "Por hora do pedido", ordem: "chave", fmt: (k) => `${String(k).padStart(2, "0")}h` },
+};
+const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const diasAtras = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return isoLocal(d); };
+
+function barrasDist(campo, mapa) {
+  const cfg = ROTULOS_VENDAS[campo];
+  let pares = Object.entries(mapa || {});
+  if (!pares.length) return `<div class="cartao"><h2>${cfg.titulo}</h2>${vazio("Sem pedidos no período")}</div>`;
+  pares = cfg.ordem === "chave" ? pares.sort((a, b) => Number(a[0]) - Number(b[0])) : pares.sort((a, b) => b[1] - a[1]);
+  const total = pares.reduce((s, [, v]) => s + v, 0), max = Math.max(...pares.map(([, v]) => v));
+  return `<div class="cartao"><h2>${cfg.titulo}${cfg.dica ? dica(cfg.dica) : ""}</h2><ul class="dist">${pares.map(([k, v]) =>
+    `<li><span class="dist-rot">${esc(cfg.fmt ? cfg.fmt(k) : cfg.v?.[k] || k)}</span><span class="dist-barra"><i style="width:${max ? (v / max) * 100 : 0}%"></i></span><span class="dist-num">${int(v)} <span class="sec-txt">${pct(total ? v / total : 0, 0)}</span></span></li>`).join("")}</ul></div>`;
+}
+
+function painelVendas(d) {
+  const c = (rot, val, sub, ajuda) => `<div class="cartao kpi"><div class="rotulo">${rot}${ajuda ? dica(ajuda) : ""}</div><div class="valor">${val}</div><span class="var">${sub}</span></div>`;
+  const dist = d.distribuicoes || {};
+  return `<div class="alerta info"><strong>Números do iFood de ${dataBr(d.periodo.inicio)} a ${dataBr(d.periodo.fim)}</strong>
+      <span>O iFood fecha as vendas do dia anterior até as 9h: aqui os dados vão até ontem, nunca o dia de hoje. ${d.demonstracao ? "<b>Demonstração:</b> enquanto a integração não é liberada, os números são fictícios." : ""}</span></div>
+    <div class="grade g4 mt">
+      ${c("Faturamento", brl(d.faturamento), `${brl(d.faturamento_sem_entrega)} sem a taxa de entrega`, "Valor bruto dos pedidos concluídos (produtos + taxa de entrega paga pelo cliente), descontados taxa de serviço e subsídios da loja. Sem entrega: só os produtos.")}
+      ${c("Pedidos concluídos", int(d.pedidos), `${int(d.pedidos + d.cancelados)} pedidos no total`)}
+      ${c("Ticket médio", d.ticket_medio == null ? "–" : brl(d.ticket_medio), "faturamento ÷ pedidos concluídos", "Quanto cada pedido concluído vale em média.")}
+      ${c("Cancelados", int(d.cancelados), `${brl(d.valor_cancelado)} em pedidos cancelados`)}
+      ${c("Taxa de cancelamento", pct(d.taxa_cancelamento), "cancelados ÷ todos os pedidos", "De cada 100 pedidos, quantos foram cancelados.")}
+    </div>
+    <div class="grade g2 mt">${["orderStatus", "salesChannel", "paymentMethod", "deliveredBy", "dayOfWeek", "orderCreationHour"].map((k) => barrasDist(k, dist[k])).join("")}</div>
+    <p class="nota">Os números são sempre somados por loja e por dia: o iFood não mostra pedido por pedido nesta consulta. Distribuições contam os pedidos concluídos, exceto a de situação. Consultado em ${dataHora(d.consultado_em)}.</p>`;
+}
+
+function seletorPeriodo(inicio, fim) {
+  const ontem = diasAtras(1);
+  return `<form class="filtros" id="form-periodo">
+    ${[7, 30, 90].map((n) => `<button type="button" class="sec ${fim === ontem && inicio === diasAtras(n) ? "ativo" : ""}" data-rapido="${n}">${n} dias</button>`).join("")}
+    <label class="nota">De <input type="date" name="inicio" value="${inicio}" max="${ontem}" required></label>
+    <label class="nota">até <input type="date" name="fim" value="${fim}" max="${ontem}" required></label>
+    <button type="submit">Ver</button></form>`;
+}
+
+function ligarPeriodo(el, aplicar) {
+  const f = $("#form-periodo", el);
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const ini = f.inicio.value, fim = f.fim.value;
+    if (ini > fim) { toast("A data de início precisa ser antes da data de fim.", true); return; }
+    aplicar(ini, fim);
+  });
+  $$("[data-rapido]", f).forEach((b) => b.addEventListener("click", () => aplicar(diasAtras(Number(b.dataset.rapido)), diasAtras(1))));
+}
+
+Object.assign(TELAS, {
+  async vendas(el, lojaId) {
+    const lojas = await carregarLojas();
+    const ultima = localStorage.getItem("lh_vendas");
+    lojaId = lojaId || (lojas.some((l) => String(l.id) === ultima) ? ultima : lojas[0]?.id);
+    if (!lojaId) { el.innerHTML = `<h1>Vendas no iFood</h1><div class="cartao mt">${vazio("Nenhuma loja na sua carteira")}</div>`; return; }
+    localStorage.setItem("lh_vendas", lojaId);
+    const q = query();
+    const fim = q.get("fim") || diasAtras(1), inicio = q.get("inicio") || diasAtras(7);
+    const loja = lojas.find((l) => String(l.id) === String(lojaId));
+    definirMigalha(["Vendas no iFood", loja?.nome || ""], "#/vendas");
+    el.innerHTML = `<div class="cabeca"><div><h1>Vendas no iFood</h1><p class="sub">${loja ? linkLoja(loja.id, loja.nome) : ""} · números oficiais do iFood, até ontem</p></div>
+      <div class="filtros"><select id="sel-loja" aria-label="Trocar de loja">${lojas.map((l) => `<option value="${l.id}" ${String(l.id) === String(lojaId) ? "selected" : ""}>${esc(l.nome)} · ${esc(l.cidade)}</option>`).join("")}</select></div></div>
+      ${seletorPeriodo(inicio, fim)}<div id="vendas-corpo" class="mt">${esqueleto()}</div>`;
+    const ir = (i, f) => (location.hash = `#/vendas/${lojaId}?inicio=${i}&fim=${f}`);
+    $("#sel-loja", el).addEventListener("change", (e) => (location.hash = `#/vendas/${e.target.value}?inicio=${inicio}&fim=${fim}`));
+    ligarPeriodo(el, ir);
+    const corpo = $("#vendas-corpo", el);
+    try {
+      corpo.innerHTML = painelVendas(await api(`/api/lojas/${lojaId}/vendas?inicio=${inicio}&fim=${fim}`));
+    } catch (e) {
+      corpo.innerHTML = `<div class="cartao">${vazio("Não foi possível buscar as vendas no iFood", e.message)}<div class="acoes" style="justify-content:center"><button data-tentar>Tentar de novo</button></div></div>`;
+      $("[data-tentar]", corpo).addEventListener("click", () => { cache.clear(); render({ manter: true }); });
+    }
+  },
+
+  async homologacao(el) {
+    const q = query();
+    const fim = q.get("fim") || diasAtras(1), inicio = q.get("inicio") || diasAtras(7);
+    const mid = q.get("loja") || localStorage.getItem("lh_loja_teste") || "";
+    el.innerHTML = `<div class="cabeca"><div><h1>Homologação do iFood</h1><p class="sub">Conferência para o formulário de homologação do módulo de vendas (BI)</p></div></div>
+      <div class="cartao"><h2>Como usar</h2><ol class="passos">
+        <li>No iFood Developer, abra <b>Homologação › Nova homologação</b> e escolha o app de produção do BI e a loja de teste.</li>
+        <li>Aqui, cole o código da loja de teste (merchant ID), escolha o mesmo período e clique em <b>Ver</b>.</li>
+        <li>Copie cada número abaixo para o campo de mesmo nome no formulário do iFood.</li></ol>
+        <form class="filtros mt" id="form-teste"><label style="flex:1;min-width:260px;display:grid;gap:6px">Código da loja de teste (merchant ID)<input name="mid" value="${esc(mid)}" placeholder="ex.: a1b5e972-a5e3-4d22-a15d-0e8ff3083b41" required></label></form>
+        ${seletorPeriodo(inicio, fim)}</div>
+      <div id="hom-corpo" class="mt"></div>`;
+    const ir = (i, f) => {
+      const m = $("#form-teste", el).mid.value.trim();
+      if (!m) { toast("Cole o código da loja de teste.", true); return; }
+      localStorage.setItem("lh_loja_teste", m);
+      location.hash = `#/homologacao?loja=${encodeURIComponent(m)}&inicio=${i}&fim=${f}`;
+    };
+    $("#form-teste", el).addEventListener("submit", (e) => { e.preventDefault(); ir(inicio, fim); });
+    ligarPeriodo(el, ir);
+    const corpo = $("#hom-corpo", el);
+    if (!q.get("loja")) { corpo.innerHTML = ""; return; }
+    corpo.innerHTML = esqueleto();
+    try {
+      const r = await api(`/api/homologacao/bi?merchant_id=${encodeURIComponent(mid)}&inicio=${inicio}&fim=${fim}`, { semCache: true });
+      const c = r.conferencia, cfg = r.config;
+      const linha = (rot, v, bruto) => `<tr><td>${rot}</td><td class="num"><b>${esc(v)}</b></td><td><button class="link" data-copiar="${esc(bruto ?? v)}">Copiar</button></td></tr>`;
+      const n2 = (v) => Number(v || 0).toFixed(2);
+      corpo.innerHTML = `${cfg.provider !== "ifood" ? `<div class="alerta atencao"><strong>Ainda em demonstração</strong><span>O Locus Hub não está ligado ao iFood: os números abaixo são fictícios. Configure as chaves do app na Vercel (VENDAS_PROVIDER=ifood) antes de preencher o formulário.</span></div>` : !cfg.modo_homologacao ? `<div class="alerta atencao"><strong>Modo de homologação desligado</strong><span>Ligue IFOOD_BI_HOMOLOGACAO=1 na Vercel para o iFood devolver os dados da loja de teste.</span></div>` : `<div class="alerta ok"><strong>Ligado ao iFood em modo de homologação</strong><span>As consultas vão com o aviso de teste que o iFood pede.</span></div>`}
+        <div class="grade g2 mt"><div class="cartao"><h2>Paginação</h2><table class="tabela"><tbody>
+          ${linha("totalItems", c.paginacao.totalItems)}${linha("totalPages", c.paginacao.totalPages)}${linha("Registros na primeira página", c.paginacao.registros_primeira_pagina)}</tbody></table>
+          <p class="nota">Consulta com ${c.paginacao.size} registros por página.</p></div>
+        <div class="cartao"><h2>Métricas</h2><table class="tabela"><tbody>
+          ${linha("Pedidos concluídos", c.concluidos.pedidos)}${linha("GMV dos concluídos", brl(c.concluidos.gmv), n2(c.concluidos.gmv))}${linha("GMV sem entrega dos concluídos", brl(c.concluidos.gmv_sem_entrega), n2(c.concluidos.gmv_sem_entrega))}
+          ${linha("Pedidos cancelados", c.cancelados.pedidos)}${linha("GMV dos cancelados", brl(c.cancelados.gmv), n2(c.cancelados.gmv))}
+          ${linha("GMV total (consolidado)", brl(c.consolidado.gmv), n2(c.consolidado.gmv))}${linha("Total de pedidos (consolidado)", c.consolidado.pedidos)}</tbody></table></div></div>
+        <details class="cartao mt"><summary><b>Ver a consulta e a resposta do iFood</b></summary><p class="nota">Requisição</p><pre class="codigo">${esc(JSON.stringify(c.requisicao, null, 2))}</pre><p class="nota">Primeira página da resposta</p><pre class="codigo">${esc(JSON.stringify(c.primeira_pagina, null, 2))}</pre></details>
+        <h2 class="mt2">Como o painel mostra estes dados</h2><div class="mt">${painelVendas(r.painel)}</div>`;
+      $$("[data-copiar]", corpo).forEach((b) => b.addEventListener("click", async () => { try { await navigator.clipboard.writeText(b.dataset.copiar); toast("Copiado."); } catch { toast("Não deu para copiar. Selecione o número e copie à mão.", true); } }));
+    } catch (e) {
+      corpo.innerHTML = `<div class="cartao">${vazio("Não foi possível consultar o iFood", e.message)}</div>`;
+    }
+  },
+});
+
+const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp", campanhas: "Campanhas isca", vendas: "Vendas no iFood", homologacao: "Homologação iFood" });
+const ICONE_ROTA = { inicio: "inicio", pedidos: "whats", campanhas: "isca", vendas: "vendas", homologacao: "homologacao" };
 
 function menu() {
   const N = NOMES();
   const grupos = [
     ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["pedidos", estado.pedidos, "atencao", "pedidos esperando aprovação"], ["campanhas"], ["avisos", estado.naoLidos, "", "avisos não lidos"]]],
-    ["Lojas", [["dashboard"], ["mapa"], ["cardapio"], ["onboarding"]]],
-    ehAdmin() && ["Empresa", [["panorama"], ["usuarios"]]],
+    ["Lojas", [["dashboard"], ["vendas"], ["mapa"], ["cardapio"], ["onboarding"]]],
+    ehAdmin() && ["Empresa", [["panorama"], ["usuarios"], ["homologacao"]]],
   ].filter(Boolean);
   const hash = location.hash.slice(2).split(/[/?]/)[0];
   const atual = hash === "loja" ? "dashboard" : hash;
@@ -1286,7 +1417,7 @@ async function carregarLojas() {
 
 async function render({ manter = false } = {}) {
   const [rota, param] = location.hash.slice(2).split("?")[0].split("/");
-  const tela = TELAS[rota] && (!["panorama", "usuarios"].includes(rota) || ehAdmin()) ? rota : null;
+  const tela = TELAS[rota] && (!["panorama", "usuarios", "homologacao"].includes(rota) || ehAdmin()) ? rota : null;
   if (!tela) { location.replace("#/inicio"); return; }
   TELAS.mapa._mapa?.remove();
   TELAS.mapa._mapa = null;

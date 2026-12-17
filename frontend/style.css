@@ -402,3 +402,14 @@ tr.inativo td { opacity: .55; }
 .barra-isca { height: 8px; border-radius: 999px; background: #ffffff12; overflow: hidden; margin-bottom: 4px; }
 .barra-isca i { display: block; height: 100%; background: var(--azul, #7796F2); border-radius: inherit; transition: width .3s; }
 @media (max-width: 720px) { .isca { grid-template-columns: 1fr; gap: 6px; } .isca-acoes { justify-content: flex-start; } }
+
+/* Vendas no iFood (BI) */
+.dist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.dist li { display: grid; grid-template-columns: minmax(110px, 34%) 1fr auto; gap: 10px; align-items: center; font-size: 14px; }
+.dist-barra { height: 10px; border-radius: 6px; background: var(--cartao-alto); overflow: hidden; }
+.dist-barra i { display: block; height: 100%; background: var(--azul); border-radius: 6px; }
+.dist-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+pre.codigo { background: var(--lateral); border: 1px solid var(--linha); border-radius: 10px; padding: 12px; overflow: auto; max-height: 320px; font-size: 12px; }
+details.cartao summary { cursor: pointer; }
+#form-periodo input[type="date"] { margin-left: 4px; }
+@media (max-width: 700px) { .dist li { grid-template-columns: 1fr auto; } .dist-barra { grid-column: 1 / -1; order: 3; } }
