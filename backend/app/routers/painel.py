@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 from .. import metricas
 from ..db import get_db
 from ..escopo import escopo_lojas, loja_ou_404
+from ..geo import coordenadas
 from ..models import Loja, Usuario
 from ..security import qualquer_papel, so_admin
 
@@ -35,11 +36,12 @@ def _contagem(av: dict) -> dict:
 def panorama(dias: int = Query(30, ge=7, le=180), db: Session = Depends(get_db), u: Usuario = Depends(so_admin)):
     lojas = _lojas(db, u)
     ids = [l.id for l in lojas]
+    av = metricas.avaliar_lojas(db, lojas)
     return {
         "resumo": metricas.resumo_periodo(db, ids, dias),
-        "semaforo": _contagem(metricas.avaliar_lojas(db, lojas)),
+        "semaforo": _contagem(av),
         "serie": metricas.serie_diaria(db, ids, 90),
-        "por_gestor": metricas.por_gestor(db, dias),
+        "por_gestor": metricas.por_gestor(db, lojas, av, dias),
         "ranking": metricas.ranking_lojas(db, lojas, dias),
         "total_lojas": len(lojas),
     }
@@ -132,3 +134,25 @@ def mapa_calor(dias: int = Query(30, ge=7, le=180), db: Session = Depends(get_db
         for uf, e in sorted(por_uf.items())
     ]
     return {"estados": estados, "total_lojas": len(lojas), "dias": dias}
+
+
+@router.get("/mapa")
+def mapa(dias: int = Query(30, ge=7, le=180), db: Session = Depends(get_db), u: Usuario = Depends(qualquer_papel)):
+    """Uma linha por loja, com ponto no mapa, semaforo e indicadores do periodo."""
+    lojas = _lojas(db, u)
+    av = metricas.avaliar_lojas(db, lojas)
+    rank = {r["loja_id"]: r for r in metricas.ranking_lojas(db, lojas, dias)}
+    saida = []
+    for l in lojas:
+        a, r = av[l.id], rank.get(l.id, {})
+        lat, lon = coordenadas(l.id, l.cidade, l.uf)
+        saida.append({
+            "loja_id": l.id, "nome": l.nome, "cidade": l.cidade, "uf": l.uf, "segmento": l.segmento,
+            "gestor": l.gestor.nome if l.gestor else None, "lat": lat, "lon": lon,
+            "nivel": a.nivel, "motivo": a.motivos[0] if a.motivos else "Sem pendências",
+            "status_texto": STATUS_CURTO.get(l.status_operacao, l.status_operacao),
+            "faturamento": r.get("faturamento", 0.0), "pedidos": r.get("pedidos", 0), "ticket": r.get("ticket", 0.0),
+            "variacao": r.get("variacao"), "nota_7d": round(a.nota_7d, 2) if a.nota_7d else None,
+            "cancelamento_7d": round(a.cancel_7d, 4),
+        })
+    return {"lojas": saida, "dias": dias, "total_lojas": len(lojas)}

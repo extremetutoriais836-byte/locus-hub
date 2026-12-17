@@ -148,3 +148,39 @@ def test_paineis(client, admin, gestor):
 def test_login_ignora_espacos_colados(client):
     r = client.post("/api/auth/login", json={"email": " isaac@locus.local ", "senha": "locus2026 \n"})
     assert r.status_code == 200
+
+
+def test_mapa_por_loja_respeita_carteira(client, admin, gestor):
+    todas = client.get("/api/mapa", headers=admin).json()["lojas"]
+    minhas = client.get("/api/mapa", headers=gestor).json()["lojas"]
+    assert len(todas) == 160 and 0 < len(minhas) < 160
+    for l in todas:
+        assert -30 < l["lat"] < -8 and -51 < l["lon"] < -35
+        assert l["nivel"] in ("critico", "atencao", "ok")
+
+
+def test_cx_resumo_caixa_e_resposta(client, admin, gestor, leitura, outro_gestor):
+    r = client.get("/api/cx?dias=30", headers=admin).json()
+    assert not r["vazio"] and r["kpis"]["total"] > 500
+    assert sum(d["total"] for d in r["distribuicao"]) == r["kpis"]["total"]
+    assert r["motivos_negativos"] and r["lojas"]
+    assert r["lojas"][0]["nota"] <= r["lojas"][-1]["nota"]
+
+    caixa = client.get("/api/cx/avaliacoes?situacao=sem_resposta&nota=negativas", headers=gestor).json()
+    assert caixa["total"] > 0
+    av = caixa["itens"][0]
+    assert av["nota"] <= 3 and av["sugestao"] and av["resposta"] == ""
+    minhas = {l["id"] for l in client.get("/api/lojas", headers=gestor).json()}
+    assert all(i["loja_id"] in minhas for i in caixa["itens"])
+
+    url = f"/api/cx/avaliacoes/{av['id']}/resposta"
+    assert client.post(url, json={"texto": "Obrigado!"}, headers=leitura).status_code == 403
+    assert client.post(url, json={"texto": "Obrigado!"}, headers=outro_gestor).status_code == 404
+    ok = client.post(url, json={"texto": "Oi! Pedimos desculpas."}, headers=gestor)
+    assert ok.status_code == 200 and ok.json()["respondida_por"] == "Daniel Souza"
+    assert client.post(url, json={"texto": "de novo"}, headers=gestor).status_code == 409
+
+    por_motivo = client.get("/api/cx/avaliacoes?motivo=atraso", headers=admin).json()
+    assert all(any(m["chave"] == "atraso" for m in i["motivos"]) for i in por_motivo["itens"])
+    assert client.post("/api/cx/demo", headers=admin).status_code == 409
+    assert client.post("/api/cx/demo", headers=gestor).status_code == 403
