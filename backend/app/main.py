@@ -49,7 +49,13 @@ for r in (auth, painel, cardapio, avisos, onboarding, sync, usuarios, setup):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "env": settings.env, "catalogo": settings.catalog_provider, "metricas": settings.metrics_provider}
+    banco = "ok"
+    try:
+        with engine.connect() as c:
+            c.exec_driver_sql("select 1")
+    except Exception as e:  # diagnostico sem expor a string de conexao
+        banco = f"erro: {type(e).__name__}: {str(e).splitlines()[0][:160]}"
+    return {"ok": banco == "ok", "banco": banco, "env": settings.env, "catalogo": settings.catalog_provider, "metricas": settings.metrics_provider}
 
 
 if FRONTEND.exists():
