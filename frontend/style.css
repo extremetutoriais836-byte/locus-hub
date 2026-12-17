@@ -379,3 +379,14 @@ tr.inativo td { opacity: .55; }
   .periodo { order: 5; width: 100%; }
   .periodo button { flex: 1; }
 }
+
+/* pedidos do WhatsApp */
+.contador.atencao { background: var(--atencao-bg); color: var(--atencao); }
+.citacao { margin: 0; padding: 10px 14px; border-left: 3px solid #25d36688; background: #ffffff08; border-radius: 0 10px 10px 0; line-height: 1.5; }
+.cartao-loja .rotulo { font-size: 12px; color: var(--suave); font-weight: 600; margin-bottom: 6px; }
+.lista-acoes { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.lista-acoes.edita { padding: 0; gap: 8px; }
+.linha-acao { display: grid; grid-template-columns: auto 1fr minmax(110px, 220px); gap: 10px; align-items: center; }
+.linha-acao input[type=checkbox] { width: 18px; height: 18px; }
+.msg-whats { margin-top: 8px; padding: 10px 12px; background: #1f3b2e; border-radius: 10px; max-width: 520px; font-size: 13px; line-height: 1.5; }
+@media (max-width: 720px) { .linha-acao { grid-template-columns: auto 1fr; } .linha-acao > :last-child { grid-column: 1 / -1; } }

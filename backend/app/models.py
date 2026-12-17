@@ -221,3 +221,57 @@ class MockCatalogoRemoto(Base):
     ifood_id: Mapped[str] = mapped_column(String(64), index=True)
     payload: Mapped[dict] = mapped_column(JSON)
 
+
+
+class GrupoWhatsapp(Base):
+    """Grupo de WhatsApp da Locus com o lojista. Aparece sozinho na primeira mensagem
+    recebida; o admin so escolhe a qual loja ele pertence."""
+
+    __tablename__ = "whatsapp_grupos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grupo_id: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    nome: Mapped[str] = mapped_column(String(160), default="")
+    loja_id: Mapped[int | None] = mapped_column(ForeignKey("lojas.id"), nullable=True, index=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+
+    loja: Mapped[Loja | None] = relationship()
+
+
+class ContatoWhatsapp(Base):
+    """Numero de WhatsApp de um usuario do painel (para receber e responder aprovacoes)."""
+
+    __tablename__ = "whatsapp_contatos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), unique=True)
+    telefone: Mapped[str] = mapped_column(String(20), index=True)
+
+
+class Solicitacao(Base):
+    """Pedido de mudanca feito pelo lojista no grupo de WhatsApp.
+
+    Nada vai para o iFood antes de um gestor aprovar. `acoes` e o que o painel entendeu
+    da mensagem: [{"tipo": "preco"|"status"|"nome", "item_id", "item", "antes", "depois"}].
+    """
+
+    __tablename__ = "solicitacoes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    loja_id: Mapped[int] = mapped_column(ForeignKey("lojas.id"), index=True)
+    grupo_id: Mapped[str] = mapped_column(String(80), default="")
+    autor_nome: Mapped[str] = mapped_column(String(120), default="")
+    autor_telefone: Mapped[str] = mapped_column(String(20), default="")
+    texto: Mapped[str] = mapped_column(Text)
+    acoes: Mapped[list] = mapped_column(JSON, default=list)
+    # pendente | aplicada | recusada | erro
+    estado: Mapped[str] = mapped_column(String(12), default="pendente", index=True)
+    decidido_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    decidido_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    motivo: Mapped[str] = mapped_column(Text, default="")
+    resultado: Mapped[str] = mapped_column(Text, default="")
+    mensagens: Mapped[list] = mapped_column(JSON, default=list)  # o que o painel enviou no WhatsApp
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora, index=True)
+
+    loja: Mapped[Loja] = relationship()
+    decidido_por: Mapped[Usuario | None] = relationship()
