@@ -275,3 +275,46 @@ class Solicitacao(Base):
 
     loja: Mapped[Loja] = relationship()
     decidido_por: Mapped[Usuario | None] = relationship()
+
+
+class Campanha(Base):
+    """Campanha com produtos isca: cada item vende ate um limite e depois e pausado.
+
+    O limite vira estoque no iFood (Catalogo > Estoque): o proprio iFood desconta a cada
+    venda e pausa o item quando zera, mesmo que o painel esteja fora do ar.
+    """
+
+    __tablename__ = "campanhas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(160))
+    pedido_texto: Mapped[str] = mapped_column(Text, default="")  # o que o gestor escreveu
+    origem: Mapped[str] = mapped_column(String(12), default="painel")  # painel | whatsapp | grupo
+    criado_por_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"))
+    estado: Mapped[str] = mapped_column(String(12), default="ativa", index=True)  # ativa | encerrada
+    criada_em: Mapped[datetime] = mapped_column(DateTime, default=agora, index=True)
+    encerrada_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    criado_por: Mapped[Usuario] = relationship()
+    itens: Mapped[list["CampanhaItem"]] = relationship(back_populates="campanha", order_by="CampanhaItem.id")
+
+
+class CampanhaItem(Base):
+    __tablename__ = "campanha_itens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campanha_id: Mapped[int] = mapped_column(ForeignKey("campanhas.id"), index=True)
+    loja_id: Mapped[int] = mapped_column(ForeignKey("lojas.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("itens.id"), index=True)
+    item_nome: Mapped[str] = mapped_column(String(200), default="")
+    product_id: Mapped[str] = mapped_column(String(64), default="")
+    limite: Mapped[int] = mapped_column(Integer)
+    restante: Mapped[int | None] = mapped_column(Integer, nullable=True)  # ultima leitura do estoque no iFood
+    # vendendo | esgotado (limite atingido, item pausado) | erro | encerrado
+    estado: Mapped[str] = mapped_column(String(12), default="vendendo", index=True)
+    erro: Mapped[str] = mapped_column(Text, default="")
+    pausado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lido_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    campanha: Mapped[Campanha] = relationship(back_populates="itens")
+    loja: Mapped[Loja] = relationship()

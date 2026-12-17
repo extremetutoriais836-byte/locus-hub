@@ -25,11 +25,13 @@ from ..db import engine
 from ..escopo import escopo_lojas
 from ..models import ContatoWhatsapp, GrupoWhatsapp, Item, Loja, Solicitacao, Usuario, agora
 from .enviar import enviar
-from .interpretar import ItemRef, interpretar
+from ..campanhas.entender import LojaRef
+from ..campanhas.entender import entender as entender_campanha
+from .interpretar import Entendido, ItemRef, interpretar
 
 log = logging.getLogger("locus_hub")
 _tabelas = {"ok": None}
-TIPOS = {"status", "preco", "nome"}
+TIPOS = {"status", "preco", "nome", "limite"}
 
 
 def tabelas_ok() -> bool:
@@ -58,6 +60,8 @@ def descrever(a: dict) -> str:
         return f"{'Pausar' if a['depois'] == 'UNAVAILABLE' else 'Reativar'} {a['item']}"
     if a["tipo"] == "preco":
         return f"{a['item']}: {brl(a['antes'])} → {brl(a['depois'])}"
+    if a["tipo"] == "limite":
+        return f"Pausar {a['item']} depois de {a['depois']} vendas"
     return f"Renomear {a['item']} para “{a['depois']}”"
 
 
@@ -81,8 +85,14 @@ def gestores_da_loja(db: Session, loja: Loja) -> list[tuple[Usuario, str]]:
 
 def registrar_pedido(db: Session, loja: Loja, texto: str, autor_nome: str = "", autor_telefone: str = "", grupo_id: str = "") -> Solicitacao | None:
     itens = db.scalars(select(Item).where(Item.loja_id == loja.id)).all()
-    ent = interpretar(texto, [ItemRef(i.id, i.nome, i.preco, i.status) for i in itens])
-    if ent.tipo is None or (ent.tipo == "preco" and not ent.acoes):
+    refs = [ItemRef(i.id, i.nome, i.preco, i.status) for i in itens]
+    camp = entender_campanha(texto, [LojaRef(loja.id, loja.nome)], lambda _: refs, LojaRef(loja.id, loja.nome))
+    if camp.tipo == "limite":
+        # "pausa o açaí quando vender 50": e limite de vendas (produto isca), nao pausa agora.
+        ent = Entendido("limite", [{"tipo": "limite", "item_id": a["item_id"], "item": a["item"], "antes": None, "depois": a["limite"]} for a in camp.acoes], camp.duvida)
+    else:
+        ent = interpretar(texto, refs)
+    if ent.tipo is None or (ent.tipo in ("preco", "limite") and not ent.acoes):
         return None  # conversa normal do grupo
     sol = Solicitacao(loja_id=loja.id, grupo_id=grupo_id, autor_nome=autor_nome[:120], autor_telefone=so_digitos(autor_telefone)[:20],
                       texto=texto[:2000], acoes=ent.acoes, resultado=ent.duvida, mensagens=[])
@@ -127,11 +137,31 @@ def receber_webhook(db: Session, p: dict) -> dict:
             return {"ok": True, "ignorada": "grupo sem loja vinculada"}
         loja = db.get(Loja, grupo.loja_id)
         tel = so_digitos(p.get("participantPhone"))
-        if tel and db.scalar(select(ContatoWhatsapp).where(ContatoWhatsapp.telefone == tel)):
+        contato = db.scalar(select(ContatoWhatsapp).where(ContatoWhatsapp.telefone == tel)) if tel else None
+        if contato:
+            # O gestor pode pedir a campanha no proprio grupo: executa na hora, sem aprovacao.
+            u = db.get(Usuario, contato.usuario_id)
+            r = _agente(db, u, texto, "grupo", loja)
+            if r:
+                enviar(gid, r["resposta"])
+                return {"ok": True, "campanha": r.get("campanha"), "agente": r["entendido"]}
             return {"ok": True, "ignorada": "mensagem da equipe Locus"}
         sol = registrar_pedido(db, loja, texto, p.get("senderName") or "", tel, gid)
         return {"ok": True, "solicitacao": sol.id if sol else None}
     return responder_gestor(db, so_digitos(p.get("phone")), texto)
+
+
+def _agente(db: Session, u: Usuario | None, texto: str, origem: str, loja: Loja | None = None) -> dict | None:
+    """Pedido de campanha (produto isca) feito pela equipe. None se a mensagem nao e sobre isso."""
+    from ..campanhas import servico as campanhas
+
+    if u is None or not u.ativo or u.papel not in ("admin", "gestor") or not campanhas.tabelas_ok():
+        return None
+    try:
+        r = campanhas.executar(db, u, texto, origem=origem, loja_fixa=loja)
+    except HTTPException as e:
+        return {"entendido": "erro", "resposta": f"Não consegui: {e.detail}"}
+    return r if r.get("entendido") else None
 
 
 R_RESPOSTA = re.compile(r"^\s*(sim|s|ok|aprovo|aprovado|pode|n[aã]o|n|recuso|recusado|nega)\b[\s#nº°:.-]*(\d+)?\s*(.*)$", re.I | re.S)
@@ -143,6 +173,12 @@ def responder_gestor(db: Session, telefone: str, texto: str) -> dict:
         return {"ok": True, "ignorada": "numero desconhecido"}
     u = db.get(Usuario, contato.usuario_id)
     m = R_RESPOSTA.match(texto)
+    if not (m and m.group(2)) and u is not None and u.ativo:
+        # Nao e "SIM 12"/"NAO 12": pode ser um pedido de campanha ("na Açaí Centro, pausa o açaí 300ml quando vender 50").
+        r = _agente(db, u, texto, "whatsapp")
+        if r:
+            enviar(telefone, r["resposta"])
+            return {"ok": True, "campanha": r.get("campanha"), "agente": r["entendido"]}
     if not m or u is None or not u.ativo:
         return {"ok": True, "ignorada": "nao e resposta de aprovacao"}
     aprovar = m.group(1).lower() in {"sim", "s", "ok", "aprovo", "aprovado", "pode"}
@@ -188,7 +224,14 @@ def validar_acoes(db: Session, sol: Solicitacao, acoes: list[dict]) -> list[dict
             d = str(d or "").strip()[:200]
             if not d:
                 raise HTTPException(422, "Nome vazio")
-        antes = {"status": item.status, "preco": item.preco, "nome": item.nome}[tipo]
+        if tipo == "limite":
+            try:
+                d = int(float(d))
+            except (TypeError, ValueError):
+                raise HTTPException(422, f"Limite inválido para {item.nome}")
+            if not 1 <= d <= 99999:
+                raise HTTPException(422, f"Limite inválido para {item.nome}")
+        antes = {"status": item.status, "preco": item.preco, "nome": item.nome, "limite": None}[tipo]
         limpas.append({"tipo": tipo, "item_id": item.id, "item": item.nome, "antes": antes, "depois": d})
     return limpas
 
@@ -206,6 +249,15 @@ def _aplicar(db: Session, u: Usuario, acoes: list[dict]) -> list[str]:
                 erros += [f["erro"] for f in r["falhas"]]
             except HTTPException as e:
                 erros.append(str(e.detail))
+    limites = [{"item_id": a["item_id"], "limite": a["depois"]} for a in acoes if a["tipo"] == "limite"]
+    if limites:
+        from ..campanhas import servico as campanhas
+
+        try:
+            c = campanhas.criar(db, u, limites, texto="Pedido do lojista no WhatsApp", origem="grupo")
+            erros += [f"{ci.item_nome}: {ci.erro}" for ci in c.itens if ci.estado == "erro"]
+        except HTTPException as e:
+            erros.append(str(e.detail))
     for a in (a for a in acoes if a["tipo"] == "nome"):
         try:
             editar_item(a["item_id"], ItemPatch(nome=a["depois"]), db, u)

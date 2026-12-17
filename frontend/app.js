@@ -70,6 +70,7 @@ const ICONES = {
   nota: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
   mao: '<path d="M12 21a8 8 0 0 1-8-8V8a1.5 1.5 0 0 1 3 0v4V5.5a1.5 1.5 0 0 1 3 0V11 4.5a1.5 1.5 0 0 1 3 0V11 6.5a1.5 1.5 0 0 1 3 0V13l1.3-1.7a1.6 1.6 0 0 1 2.6 1.9L17 19a5 5 0 0 1-5 2Z"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  isca: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
 };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONES[n] || ""}</svg>`;
 
@@ -367,7 +368,7 @@ async function acompanhar(l, tipo, botao) {
 }
 
 // ---------- avisos: texto legível a partir do tipo ----------
-const ROT_AVISO = { preco: "Preço alterado", status: "Item pausado ou reativado", nome: "Nome alterado", descricao: "Descrição alterada", item_novo: "Item novo", item_removido: "Item removido", operacao: "Operação da loja" };
+const ROT_AVISO = { preco: "Preço alterado", status: "Item pausado ou reativado", nome: "Nome alterado", descricao: "Descrição alterada", item_novo: "Item novo", item_removido: "Item removido", operacao: "Operação da loja", isca: "Produto isca esgotado" };
 function textoAviso(a) {
   const depois = (a.titulo || "").split(": ").slice(1).join(": ");
   const titulo = ROT_AVISO[a.tipo] ? `${ROT_AVISO[a.tipo]}${depois ? ": " + depois : ""}` : a.titulo;
@@ -785,12 +786,13 @@ const TELAS = {
     const semGrupo = grupos.filter((g) => !g.loja_id);
     const campo = (a, i) => a.tipo === "preco" ? `<input type="number" step="0.01" min="0.01" value="${a.depois}" data-valor="${i}" aria-label="Preço novo de ${esc(a.item)}" style="width:110px">`
       : a.tipo === "nome" ? `<input value="${esc(a.depois)}" data-valor="${i}" aria-label="Nome novo" maxlength="200">`
+      : a.tipo === "limite" ? `<input type="number" step="1" min="1" max="99999" value="${a.depois}" data-valor="${i}" aria-label="Pausar ${esc(a.item)} depois de quantas vendas" style="width:96px">`
       : `<select data-valor="${i}" aria-label="O que fazer com ${esc(a.item)}"><option value="UNAVAILABLE" ${a.depois === "UNAVAILABLE" ? "selected" : ""}>Pausar</option><option value="AVAILABLE" ${a.depois === "AVAILABLE" ? "selected" : ""}>Reativar</option></select>`;
     const acoesHtml = (p) => {
       if (!p.acoes.length) return `<div class="alerta atencao"><span>${esc(p.duvida || "Não entendi o que mudar.")} Faça a mudança pelo <a href="#/cardapio/${p.loja_id}">cardápio</a> e recuse este pedido com uma explicação para o grupo.</span></div>`;
       if (p.estado !== "pendente" || !podeEditar()) return `<ul class="lista-acoes">${p.acoes.map((a) => `<li>${esc(a.descricao)}</li>`).join("")}</ul>`;
       return `<div class="lista-acoes edita">${p.acoes.map((a, i) => `<label class="linha-acao"><input type="checkbox" checked data-incluir="${i}" aria-label="Incluir">
-        <span><b>${esc(a.item)}</b>${a.tipo === "preco" ? `<span class="sec-txt"> hoje ${brl(a.antes)}${a.depois / a.antes >= 1.3 || a.depois / a.antes <= 0.7 ? ' · <span style="color:var(--atencao)">mudança grande, confira</span>' : ""}</span>` : a.tipo === "nome" ? '<span class="sec-txt"> novo nome</span>' : ""}</span>${campo(a, i)}</label>`).join("")}</div>`;
+        <span><b>${esc(a.item)}</b>${a.tipo === "preco" ? `<span class="sec-txt"> hoje ${brl(a.antes)}${a.depois / a.antes >= 1.3 || a.depois / a.antes <= 0.7 ? ' · <span style="color:var(--atencao)">mudança grande, confira</span>' : ""}</span>` : a.tipo === "nome" ? '<span class="sec-txt"> novo nome</span>' : a.tipo === "limite" ? '<span class="sec-txt"> pausar depois de quantas vendas</span>' : ""}</span>${campo(a, i)}</label>`).join("")}</div>`;
     };
     const conversa = (p) => p.mensagens.length ? `<details class="mt"><summary class="nota">O que o painel ${d.provider === "zapi" ? "enviou" : "enviaria"} no WhatsApp (${p.mensagens.length})</summary>${p.mensagens.map((m) => `<div class="msg-whats"><div class="nota">Para ${m.para === "grupo" ? "o grupo da loja" : esc(m.para)} · ${haQuanto(m.em)}${m.enviada === false ? " · não saiu" : ""}</div>${esc(m.texto).replace(/\n/g, "<br>")}</div>`).join("")}</details>` : "";
     const cartao = (p) => {
@@ -825,7 +827,7 @@ const TELAS = {
     $$("[data-aprovar]", el).forEach((b) => b.addEventListener("click", async () => {
       const p = pedido(b.dataset.aprovar), art = b.closest("[data-pedido]");
       const acoes = p.acoes.map((a, i) => ({ a, i })).filter(({ i }) => $(`[data-incluir="${i}"]`, art)?.checked)
-        .map(({ a, i }) => ({ tipo: a.tipo, item_id: a.item_id, depois: a.tipo === "preco" ? Number($(`[data-valor="${i}"]`, art).value) : $(`[data-valor="${i}"]`, art).value.trim() }));
+        .map(({ a, i }) => ({ tipo: a.tipo, item_id: a.item_id, depois: a.tipo === "preco" || a.tipo === "limite" ? Number($(`[data-valor="${i}"]`, art).value) : $(`[data-valor="${i}"]`, art).value.trim() }));
       if (!acoes.length) return toast("Marque pelo menos uma mudança, ou recuse o pedido.", true);
       if (acoes.some((a) => a.tipo === "preco" && !(a.depois > 0))) return toast("Confira os preços: algum está vazio ou zerado.", true);
       b.disabled = true;
@@ -866,6 +868,99 @@ const TELAS = {
     $$("[data-grupo]", el).forEach((s) => s.addEventListener("change", async () => {
       try { await api(`/api/whatsapp/grupos/${s.dataset.grupo}`, { method: "PATCH", body: { loja_id: s.value ? Number(s.value) : null } }); toast("Grupo ligado à loja."); }
       catch (e) { toast(e.message, true); }
+    }));
+  },
+
+  async campanhas(el) {
+    const aba = query().get("aba") === "encerradas" ? "encerrada" : "ativa";
+    const d = await api(`/api/campanhas?estado=${aba}`, { semCache: true });
+    const ESTADO = { vendendo: ["ok", "Vendendo"], esgotado: ["atencao", "Esgotou · pausado"], erro: ["critico", "Com problema"], encerrado: ["neutro", "Limite retirado"] };
+    const EXEMPLOS = ["na Açaí Centro, pausa o açaí 300ml quando vender 50", "campanha isca: Smash Prime, smash clássico 30 e fritas 20", "como está a campanha?", "encerra a campanha 3 e volta os itens"];
+    const linhaItem = (c, ci) => {
+      const [cls, txt] = ESTADO[ci.estado] || ["neutro", ci.estado];
+      const pctV = Math.min(100, Math.round((ci.vendidas / ci.limite) * 100));
+      return `<div class="isca">
+        <div><b>${esc(ci.item)}</b><div class="sec-txt">${linkLoja(ci.loja_id, ci.loja)}</div></div>
+        <div><div class="barra-isca" role="progressbar" aria-valuemin="0" aria-valuemax="${ci.limite}" aria-valuenow="${ci.vendidas}" aria-label="Vendidas de ${esc(ci.item)}"><i style="width:${ci.estado === "esgotado" ? 100 : pctV}%"></i></div>
+          <div class="sec-txt">${ci.estado === "esgotado" ? `Vendeu as ${int(ci.limite)} · pausado ${haQuanto(ci.pausado_em)}` : `${int(ci.vendidas)} de ${int(ci.limite)} vendidas · faltam ${int(ci.restante ?? ci.limite)}`}</div>
+          ${ci.estado === "erro" && ci.erro ? `<div class="sec-txt" style="color:var(--critico)">${esc(ci.erro)}</div>` : ""}</div>
+        <div class="isca-acoes"><span class="pill ${cls}">${txt}</span>${d.demonstracao && ci.estado === "vendendo" && podeEditar() ? `<button class="sec" data-venda="${ci.id}" title="Só na demonstração: finge que um cliente comprou">+1 venda (teste)</button>` : ""}</div></div>`;
+    };
+    const cartao = (c) => `<article class="cartao-loja ${c.itens.some((i) => i.estado === "erro") ? "critico" : c.estado === "ativa" ? "" : ""}" data-campanha="${c.id}">
+      <header><div><span class="nota">Campanha nº ${c.id} · ${esc(c.criado_por || "")} · ${haQuanto(c.criada_em)}${c.origem !== "painel" ? " · pelo WhatsApp" : ""}</span><div><b>${esc(c.nome)}</b></div></div>
+        <span class="pill ${c.estado === "ativa" ? "ok" : "neutro"}">${c.estado === "ativa" ? "Ativa" : "Encerrada"}</span></header>
+      ${c.texto ? `<blockquote class="citacao">“${esc(c.texto)}”</blockquote>` : ""}
+      <div class="lista-iscas">${c.itens.map((ci) => linhaItem(c, ci)).join("")}</div>
+      ${c.estado === "ativa" ? `<div class="acoes"><button class="sec" data-atualizar="${c.id}">${ico("sync")} Atualizar agora</button>${podeEditar() ? `<button class="sec" data-encerrar="${c.id}">Encerrar campanha</button>` : ""}</div>` : ""}</article>`;
+
+    el.innerHTML = `<div class="cabeca"><div><h1>Campanhas isca</h1><p class="sub">Diga em português qual produto isca vai vender até quantas unidades. Ao chegar no limite, o iFood pausa o item sozinho e você recebe o aviso.</p></div></div>
+      ${d.demonstracao ? `<div class="alerta info" style="margin-bottom:14px"><span><b>Demonstração.</b> As lojas ainda não estão ligadas ao iFood de verdade. Use “+1 venda (teste)” para ver a isca esgotar e ser pausada.</span></div>` : ""}
+      ${podeEditar() ? `<form class="cartao grade" id="f-agente" style="margin-bottom:18px">
+        <label>O que você quer fazer?<textarea name="texto" rows="2" maxlength="2000" required style="min-height:0" placeholder="Ex.: na Açaí Centro, pausa o açaí 300ml quando vender 50"></textarea></label>
+        <div class="chips">${EXEMPLOS.map((x) => `<button type="button" class="chip" data-exemplo="${esc(x)}">${esc(x)}</button>`).join("")}</div>
+        <div class="acoes"><button>Entender pedido</button></div>
+        <div id="entendido"></div>
+        <p class="nota">Também funciona pelo WhatsApp: mande a mesma frase para o número da Locus (com seu número salvo em Pedidos do WhatsApp), ou escreva no grupo da loja, sem precisar dizer o nome dela.</p></form>` : ""}
+      <div class="abas" role="tablist">${[["ativa", "Ativas", d.ativas], ["encerrada", "Encerradas"]].map(([k, t, n]) => `<button role="tab" aria-selected="${k === aba}" class="${k === aba ? "ativo" : ""}" data-aba="${k}">${t}${n != null ? ` <span class="contador">${n}</span>` : ""}</button>`).join("")}</div>
+      <div class="lista-cartoes">${d.itens.map(cartao).join("") || `<div class="cartao">${vazio(aba === "ativa" ? "Nenhuma campanha ativa" : "Nenhuma campanha encerrada ainda", aba === "ativa" ? "Peça acima, por exemplo: “na Açaí Centro, pausa o açaí 300ml quando vender 50”." : "")}</div>`}</div>`;
+
+    $$("[data-aba]", el).forEach((b) => b.addEventListener("click", () => (location.hash = "#/campanhas" + (b.dataset.aba === "encerrada" ? "?aba=encerradas" : ""))));
+    const form = $("#f-agente", el), caixa = $("#entendido", el);
+    $$("[data-exemplo]", el).forEach((b) => b.addEventListener("click", () => { form.texto.value = b.dataset.exemplo; form.texto.focus(); caixa.innerHTML = ""; }));
+    const concluir = (r) => { cache.clear(); caixa.innerHTML = `<div class="alerta ${r.ok ? "ok" : "atencao"}"><span>${esc(r.resposta).replace(/\*/g, "").replace(/\n/g, "<br>")}</span></div>`; if (r.ok && r.entendido !== "consulta") { form.texto.value = ""; setTimeout(() => render({ manter: true }), 1800); } };
+    form?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const texto = form.texto.value.trim();
+      try {
+        const p = await api("/api/campanhas/entender", { method: "POST", body: { texto } });
+        if (!p.tipo) { caixa.innerHTML = `<div class="alerta atencao"><span>Não entendi como pedido de campanha. Diga a loja, o produto e depois de quantas vendas pausar. Ex.: “na Açaí Centro, pausa o açaí 300ml quando vender 50”.</span></div>`; return; }
+        if (p.tipo !== "limite") return concluir(await api("/api/campanhas/pedir", { method: "POST", body: { texto } }));
+        if (!p.acoes.length) { caixa.innerHTML = `<div class="alerta atencao"><span>${esc(p.duvida)}</span></div>`; return; }
+        caixa.innerHTML = `<div class="cartao grade" style="background:transparent"><div class="rotulo">Entendi assim. Confira e confirme:</div>
+          <div class="lista-acoes edita">${p.acoes.map((a, i) => `<label class="linha-acao"><input type="checkbox" checked data-incluir="${i}" aria-label="Incluir">
+            <span><b>${esc(a.item)}</b><span class="sec-txt"> · ${esc(a.loja)} · pausar depois de</span></span><input type="number" min="1" max="99999" step="1" value="${a.limite}" data-limite="${i}" style="width:96px" aria-label="Limite de vendas de ${esc(a.item)}"></label>`).join("")}</div>
+          ${p.duvida ? `<p class="nota" style="color:var(--atencao)">${esc(p.duvida)}</p>` : ""}
+          <div class="acoes"><button type="button" class="sec" data-cancelar>Cancelar</button><button type="button" data-confirmar>Confirmar e aplicar no iFood</button></div></div>`;
+        $("[data-cancelar]", caixa).addEventListener("click", () => (caixa.innerHTML = ""));
+        $("[data-confirmar]", caixa).addEventListener("click", async (e) => {
+          const acoes = p.acoes.map((a, i) => ({ item_id: a.item_id, limite: Number($(`[data-limite="${i}"]`, caixa).value), incluir: $(`[data-incluir="${i}"]`, caixa).checked }))
+            .filter((a) => a.incluir).map(({ item_id, limite }) => ({ item_id, limite }));
+          if (!acoes.length) return toast("Marque pelo menos um produto.", true);
+          if (acoes.some((a) => !(a.limite >= 1))) return toast("Confira os limites: cada um precisa ser 1 ou mais.", true);
+          e.currentTarget.disabled = true;
+          try {
+            const c = await api("/api/campanhas", { method: "POST", body: { acoes, texto } });
+            const falhas = c.itens.filter((x) => x.estado === "erro");
+            concluir({ ok: !falhas.length, entendido: "limite", resposta: falhas.length ? `Campanha nº ${c.id} criada, mas o iFood recusou: ${falhas.map((x) => x.item).join(", ")}.` : `Feito! Campanha nº ${c.id} ativa. Aviso quando cada isca esgotar.` });
+          } catch (err) { e.currentTarget.disabled = false; toast(err.message, true); }
+        });
+      } catch (e) { toast(e.message, true); }
+    });
+    $$("[data-atualizar]", el).forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await api(`/api/campanhas/${b.dataset.atualizar}/atualizar`, { method: "POST" }); cache.clear(); toast("Vendas atualizadas com o iFood."); render({ manter: true }); }
+      catch (e) { b.disabled = false; toast(e.message, true); }
+    }));
+    $$("[data-venda]", el).forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const c = await api(`/api/campanhas/itens/${b.dataset.venda}/simular-venda`, { method: "POST", body: { quantidade: 1 } });
+        const ci = c.itens.find((x) => String(x.id) === b.dataset.venda);
+        cache.clear();
+        toast(ci.estado === "esgotado" ? `${ci.item} atingiu o limite e foi pausado no iFood.` : `${ci.item}: ${ci.vendidas} de ${ci.limite} vendidas.`);
+        render({ manter: true });
+      } catch (e) { b.disabled = false; toast(e.message, true); }
+    }));
+    $$("[data-encerrar]", el).forEach((b) => b.addEventListener("click", () => {
+      const c = d.itens.find((x) => String(x.id) === b.dataset.encerrar);
+      modal(`<h2>Encerrar a campanha nº ${c.id}</h2><form id="f-encerrar" class="grade"><p class="nota">Os produtos voltam a vender sem limite. Os que já esgotaram continuam pausados, a não ser que você marque abaixo.</p>
+        <label class="linha-check"><input type="checkbox" name="reativar"> Voltar a vender os que já foram pausados</label>
+        <div class="acoes"><button type="button" class="sec" data-fechar>Cancelar</button><button>Encerrar</button></div></form>`);
+      $("#f-encerrar").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        try { await api(`/api/campanhas/${c.id}/encerrar`, { method: "POST", body: { reativar: ev.target.reativar.checked } }); fecharModal(); cache.clear(); toast(`Campanha nº ${c.id} encerrada.`); render({ manter: true }); }
+        catch (e) { toast(e.message, true); }
+      });
     }));
   },
 
@@ -1135,13 +1230,13 @@ function carregarLeaflet() {
 }
 
 // ---------- navegação ----------
-const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp" });
-const ICONE_ROTA = { inicio: "inicio", pedidos: "whats" };
+const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp", campanhas: "Campanhas isca" });
+const ICONE_ROTA = { inicio: "inicio", pedidos: "whats", campanhas: "isca" };
 
 function menu() {
   const N = NOMES();
   const grupos = [
-    ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["pedidos", estado.pedidos, "atencao", "pedidos esperando aprovação"], ["avisos", estado.naoLidos, "", "avisos não lidos"]]],
+    ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["pedidos", estado.pedidos, "atencao", "pedidos esperando aprovação"], ["campanhas"], ["avisos", estado.naoLidos, "", "avisos não lidos"]]],
     ["Lojas", [["dashboard"], ["mapa"], ["cardapio"], ["onboarding"]]],
     ehAdmin() && ["Empresa", [["panorama"], ["usuarios"]]],
   ].filter(Boolean);
