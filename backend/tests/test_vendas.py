@@ -131,3 +131,14 @@ def test_rota_homologacao_so_admin(client, admin, gestor):
     assert r.status_code == 200, r.text
     assert r.json()["conferencia"]["paginacao"]["totalItems"] >= 1
     assert client.get("/api/homologacao/bi", headers=admin).status_code == 400
+
+
+def test_homologacao_usa_app_de_teste(monkeypatch):
+    import dataclasses
+    from app.ifood import analytics as a
+    base = dataclasses.replace(a.settings, ifood_bi_client_id="bi-prod", ifood_bi_client_secret="s-prod",
+                               ifood_client_id=" teste-c ", ifood_client_secret="s-teste")
+    monkeypatch.setattr(a, "settings", dataclasses.replace(base, ifood_bi_homologacao=True))
+    assert a.IfoodAnalytics().client_id == "teste-c"
+    monkeypatch.setattr(a, "settings", dataclasses.replace(base, ifood_bi_homologacao=False))
+    assert a.IfoodAnalytics().client_id == "bi-prod"
