@@ -52,11 +52,18 @@ class CatalogoProvider(Protocol):
     def atualizar_preco_lote(self, merchant_id: str, precos: list[tuple[str, float]]) -> None: ...
     def atualizar_status_lote(self, merchant_id: str, status: list[tuple[str, str]]) -> None: ...
     def status_loja(self, merchant_id: str) -> StatusLoja | None: ...
+    # Estoque (Catalogo v2 > Inventory): por PRODUTO. Ao zerar, o iFood pausa o item sozinho.
+    def definir_estoque(self, merchant_id: str, estoques: list[tuple[str, int]]) -> None: ...
+    def ler_estoque(self, merchant_id: str, product_ids: list[str]) -> dict[str, int | None]: ...
+    def remover_estoque(self, merchant_id: str, product_ids: list[str]) -> None: ...
 
 
 # ---------------------------------------------------------------------------
 # Provider mock
 # ---------------------------------------------------------------------------
+
+
+ESTOQUE_MOCK = "_estoque_mock"
 
 
 class MockCatalogo:
@@ -84,7 +91,50 @@ class MockCatalogo:
 
     def listar_itens(self, merchant_id: str) -> list[dict[str, Any]]:
         linhas = self.db.scalars(select(MockCatalogoRemoto).where(MockCatalogoRemoto.merchant_id == merchant_id))
-        return [copy.deepcopy(l.payload) for l in linhas]
+        saida = []
+        for l in linhas:
+            p = copy.deepcopy(l.payload)
+            p.pop(ESTOQUE_MOCK, None)  # o estoque nao faz parte do item no iFood real
+            saida.append(p)
+        return saida
+
+    def _por_produto(self, merchant_id: str, product_id: str) -> MockCatalogoRemoto:
+        for l in self.db.scalars(select(MockCatalogoRemoto).where(MockCatalogoRemoto.merchant_id == merchant_id)):
+            if (l.payload.get("item") or {}).get("productId") == product_id:
+                return l
+        raise ErroIfood(f"Produto {product_id} nao existe no iFood", 404)
+
+    def definir_estoque(self, merchant_id: str, estoques: list[tuple[str, int]]) -> None:
+        self._checar_falha()
+        for pid, qtd in estoques:
+            l = self._por_produto(merchant_id, pid)
+            l.payload = {**copy.deepcopy(l.payload), ESTOQUE_MOCK: int(qtd)}
+        self.db.flush()
+
+    def ler_estoque(self, merchant_id: str, product_ids: list[str]) -> dict[str, int | None]:
+        return {pid: self._por_produto(merchant_id, pid).payload.get(ESTOQUE_MOCK) for pid in product_ids}
+
+    def remover_estoque(self, merchant_id: str, product_ids: list[str]) -> None:
+        self._checar_falha()
+        for pid in product_ids:
+            l = self._por_produto(merchant_id, pid)
+            p = copy.deepcopy(l.payload)
+            p.pop(ESTOQUE_MOCK, None)
+            l.payload = p
+        self.db.flush()
+
+    def simular_venda(self, merchant_id: str, product_id: str, quantidade: int = 1) -> int | None:
+        """So no modo de demonstracao: um cliente comprou. Faz o que o iFood faz com o estoque."""
+        l = self._por_produto(merchant_id, product_id)
+        p = copy.deepcopy(l.payload)
+        if p.get(ESTOQUE_MOCK) is None:
+            return None
+        p[ESTOQUE_MOCK] = max(0, int(p[ESTOQUE_MOCK]) - quantidade)
+        if p[ESTOQUE_MOCK] == 0:
+            p["item"]["status"] = "UNAVAILABLE"  # o iFood pausa sozinho quando zera
+        l.payload = p
+        self.db.flush()
+        return p[ESTOQUE_MOCK]
 
     def put_item(self, merchant_id: str, payload: dict[str, Any]) -> None:
         self._checar_falha()
@@ -272,6 +322,32 @@ class IfoodCatalogo:
             texto = (d.get("message") or {}).get("title", "")
             return StatusLoja(_MAPA_STATUS.get(motivo, "pausa"), texto)
         return None
+
+    # -- estoque (Catalogo v2 > Inventory) --
+    # POST /inventory {productId, amount} cria ou sobrescreve; GET /inventory/{productId} le
+    # (404 = produto sem controle de estoque); POST /inventory/batchDelete {productIds} remove.
+    # Conferir na homologacao: o campo e `amount` (a documentacao antiga mostra `quantity`).
+    def definir_estoque(self, merchant_id: str, estoques: list[tuple[str, int]]) -> None:
+        for pid, qtd in estoques:
+            self._req("POST", f"/catalog/v2.0/merchants/{merchant_id}/inventory", json={"productId": pid, "amount": int(qtd)})
+
+    def ler_estoque(self, merchant_id: str, product_ids: list[str]) -> dict[str, int | None]:
+        saida: dict[str, int | None] = {}
+        for pid in product_ids:
+            try:
+                d = self._req("GET", f"/catalog/v2.0/merchants/{merchant_id}/inventory/{pid}") or {}
+            except ErroIfood as e:
+                if e.status == 404:
+                    saida[pid] = None
+                    continue
+                raise
+            v = d.get("amount", d.get("quantity"))
+            saida[pid] = int(float(v)) if v not in (None, "") else None
+        return saida
+
+    def remover_estoque(self, merchant_id: str, product_ids: list[str]) -> None:
+        if product_ids:
+            self._req("POST", f"/catalog/v2.0/merchants/{merchant_id}/inventory/batchDelete", json={"productIds": list(product_ids)})
 
 
 def provider_catalogo(db: Session) -> CatalogoProvider:

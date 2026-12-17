@@ -390,3 +390,15 @@ tr.inativo td { opacity: .55; }
 .linha-acao input[type=checkbox] { width: 18px; height: 18px; }
 .msg-whats { margin-top: 8px; padding: 10px 12px; background: #1f3b2e; border-radius: 10px; max-width: 520px; font-size: 13px; line-height: 1.5; }
 @media (max-width: 720px) { .linha-acao { grid-template-columns: auto 1fr; } .linha-acao > :last-child { grid-column: 1 / -1; } }
+
+/* Campanhas isca */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: #ffffff0a; border: 1px solid var(--linha); color: var(--suave); border-radius: 999px; padding: 5px 11px; font-size: 12.5px; font-weight: 600; }
+.chip:hover { color: var(--texto); background: #ffffff14; }
+.lista-iscas { display: grid; gap: 10px; }
+.isca { display: grid; grid-template-columns: minmax(160px, 1.1fr) 2fr 290px; gap: 14px; align-items: center; padding-top: 10px; border-top: 1px solid var(--linha); }
+.isca:first-child { border-top: 0; padding-top: 0; }
+.isca-acoes { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.barra-isca { height: 8px; border-radius: 999px; background: #ffffff12; overflow: hidden; margin-bottom: 4px; }
+.barra-isca i { display: block; height: 100%; background: var(--azul, #7796F2); border-radius: inherit; transition: width .3s; }
+@media (max-width: 720px) { .isca { grid-template-columns: 1fr; gap: 6px; } .isca-acoes { justify-content: flex-start; } }

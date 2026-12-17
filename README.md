@@ -27,6 +27,7 @@ quem cuida de qual loja, o que mudou no cardápio e qual loja precisa de atenç�
 | Onboarding | `GET /api/onboarding`, `POST /api/onboarding/{id}/codigo`, `PATCH /api/onboarding/{id}` | todos / admin+gestor / admin |
 | Mapa de calor por UF | `GET /api/mapa-calor` | todos (recortado) |
 | Sincronização | `POST /api/cron/sync` (segredo), `POST /api/sync`, `POST /api/lojas/{id}/sync`, `GET /api/sync/execucoes` | cron / admin / admin+gestor |
+| **Campanhas isca** (gestor pede em linguagem livre; a isca pausa sozinha ao atingir o limite) | `POST /api/campanhas/pedir`, `POST /api/campanhas/entender`, `GET/POST /api/campanhas`, `POST /api/campanhas/{id}/atualizar`, `POST /api/campanhas/{id}/encerrar`, `POST /api/cron/campanhas` | admin+gestor / todos / cron |
 | **Pedidos do WhatsApp** (lojista pede no grupo, gestor aprova) | `POST /api/whatsapp/webhook`, `GET /api/pedidos`, `POST /api/pedidos/{id}/aprovar`, `POST /api/pedidos/{id}/recusar`, `POST /api/pedidos/simular` | Z-API / todos / admin+gestor |
 | Usuários e carteiras | `GET/POST/PATCH /api/usuarios`, `PATCH /api/lojas/{id}/gestor` | admin |
 
@@ -51,6 +52,15 @@ O painel responde a uma pergunta: **qual loja precisa de mim agora e o que eu fa
 4. O gestor aprova respondendo no WhatsApp ou pela tela **Pedidos do WhatsApp**, onde também pode corrigir valores ou desmarcar itens. A aplicação usa o mesmo caminho do cardápio (mutação registrada antes do envio, autor = quem aprovou). O grupo recebe "Pronto!" ou o motivo da recusa.
 
 Grupos aparecem sozinhos na primeira mensagem e o admin liga cada um à loja. Mensagens de números da equipe (cadastrados em "Seu WhatsApp") não viram pedido. Com `WHATSAPP_PROVIDER=mock` nada sai de verdade: as mensagens ficam visíveis dentro de cada pedido e há um campo "Testar uma mensagem".
+
+### Campanhas com produto isca
+
+O gestor escreve o que quer, no painel (**Campanhas isca**) ou no WhatsApp: "na Açaí Centro, pausa o açaí 300ml quando vender 50", "campanha isca: Smash Prime, smash clássico 30 e fritas 20", "quando sair 40 açaí 500ml nas lojas A e B, pausa", "como está a campanha?", "encerra a campanha 3 e volta os itens". O entendimento é por regras (`app/campanhas/entender.py`, sem IA); quando falta algo (loja, produto ou quantidade) o agente pergunta em vez de adivinhar.
+
+- **Como pausa**: o limite vira **estoque** do produto no iFood (Catálogo v2, `POST /inventory` com `productId` e `amount`). O iFood desconta a cada venda e pausa o item sozinho ao zerar, mesmo com o painel fora do ar. Não depende de ler pedidos.
+- **Acompanhamento** (`app/campanhas/servico.py`): a cada sincronização (e no botão "Atualizar agora") o painel lê o estoque. Ao ver zero, pausa o item também pelo status, tira o controle de estoque (para o lojista poder reativar depois sem travar), gera o aviso "Produto isca esgotado" e manda WhatsApp para quem criou a campanha e para o gestor da loja.
+- **Pelo WhatsApp**: o gestor manda a frase para o número da Locus ou escreve no grupo da loja (aí não precisa dizer a loja) e é executado na hora. Se o **lojista** pedir um limite no grupo, vira pedido que o gestor aprova, como os outros.
+- **Conferir na homologação**: os caminhos de estoque (`/inventory`, `/inventory/{productId}`, `/inventory/batchDelete`) e o campo `amount` vêm do OpenAPI público do Catálogo v2; ainda não foram exercitados contra loja real. Na demonstração há "+1 venda (teste)" para ver a pausa acontecer.
 
 ### Regras de produto
 

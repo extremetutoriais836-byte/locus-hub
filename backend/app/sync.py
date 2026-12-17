@@ -7,6 +7,7 @@ sabemos o que e quando, nunca quem.
 """
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -16,6 +17,7 @@ from .ifood.client import CatalogoProvider, ErroIfood, provider_catalogo
 from .ifood.payload import extrair_resumo
 from .models import Aviso, Categoria, Item, Loja, Mutacao, Snapshot, SyncExecucao, agora
 
+log = logging.getLogger("locus_hub")
 JANELA_AUTORIA = timedelta(hours=6)
 ROTULO_CAMPO = {"nome": "Nome", "descricao": "Descrição", "preco": "Preço", "status": "Status"}
 
@@ -154,6 +156,17 @@ def sincronizar_lote(db: Session, origem: str, lote: int = 40) -> SyncExecucao:
         except ErroIfood:
             execucao.erros += 1
         execucao.lojas += 1
+    db.commit()
+    # Produtos isca: le o estoque das campanhas ativas e pausa/avisa as que zeraram.
+    try:
+        from .campanhas import servico as campanhas
+
+        if campanhas.tabelas_ok():
+            campanhas.atualizar(db, campanhas.itens_ativos(db), provider)
+    except Exception:
+        db.rollback()
+        log.exception("falha ao atualizar campanhas")
+    execucao = db.merge(execucao)
     execucao.terminado_em = agora()
     db.commit()
     return execucao
