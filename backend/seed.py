@@ -364,16 +364,10 @@ def popular(recriar: bool, com_metricas: bool = True) -> str:
     for a in sorted(avisos, key=lambda x: x.criado_em)[:150]:
         db.add(AvisoLido(aviso_id=a.id, usuario_id=admin.id))
 
-    n_cx = 0
-    if com_metricas:
-        db.flush()
-        from app.cx import gerar_demo  # noqa: PLC0415
-
-        n_cx = gerar_demo(db)
     db.commit()
     db.close()
     return (
-        f"Seed ok: {len(lojas)} lojas, {n_cx} avaliacoes de clientes, {len(gestores)} gestores, {len(lojas) * 365 if com_metricas else 0} metricas diarias, "
+        f"Seed ok: {len(lojas)} lojas, {len(gestores)} gestores, {len(lojas) * 365 if com_metricas else 0} metricas diarias, "
         f"{total_itens} itens de catalogo, {len(avisos)} avisos. "
         f"Acessos: isaac@{DOMINIO} (admin), daniel@{DOMINIO} (gestor), karolaine@{DOMINIO} (leitura)"
     )

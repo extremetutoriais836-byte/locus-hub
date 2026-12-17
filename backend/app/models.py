@@ -203,28 +203,3 @@ class MockCatalogoRemoto(Base):
     ifood_id: Mapped[str] = mapped_column(String(64), index=True)
     payload: Mapped[dict] = mapped_column(JSON)
 
-
-class AvaliacaoCliente(Base):
-    """Avaliacao deixada pelo cliente final num pedido (API de Reviews do iFood).
-
-    `motivos` sao as etiquetas do que o cliente elogiou ou reclamou (atraso, comida
-    fria...). A resposta fica registrada com autor e horario.
-    """
-
-    __tablename__ = "avaliacoes_clientes"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    loja_id: Mapped[int] = mapped_column(ForeignKey("lojas.id"), index=True)
-    ifood_id: Mapped[str] = mapped_column(String(64), index=True)
-    pedido_codigo: Mapped[str] = mapped_column(String(20), default="")
-    cliente: Mapped[str] = mapped_column(String(80), default="")
-    criada_em: Mapped[datetime] = mapped_column(DateTime, index=True)
-    nota: Mapped[int] = mapped_column(Integer)
-    comentario: Mapped[str] = mapped_column(Text, default="")
-    motivos: Mapped[list] = mapped_column(JSON, default=list)
-    resposta: Mapped[str] = mapped_column(Text, default="")
-    respondida_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    respondida_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
-
-    loja: Mapped[Loja] = relationship()
-    respondida_por: Mapped[Usuario | None] = relationship()
