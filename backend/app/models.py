@@ -168,6 +168,24 @@ class Aviso(Base):
     autor: Mapped[Usuario | None] = relationship()
 
 
+class Anotacao(Base):
+    """Acompanhamento de uma loja pela equipe: quem assumiu, o que anotou e quando concluiu.
+
+    E um historico (so cresce). A situacao atual da loja e o ultimo `assumiu`/`concluiu`.
+    """
+
+    __tablename__ = "anotacoes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    loja_id: Mapped[int] = mapped_column(ForeignKey("lojas.id"), index=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"))
+    tipo: Mapped[str] = mapped_column(String(12))  # assumiu | nota | concluiu
+    texto: Mapped[str] = mapped_column(Text, default="")
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora, index=True)
+
+    usuario: Mapped[Usuario] = relationship()
+
+
 class AvisoLido(Base):
     __tablename__ = "avisos_lidos"
     __table_args__ = (UniqueConstraint("aviso_id", "usuario_id"),)

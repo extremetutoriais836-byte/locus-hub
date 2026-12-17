@@ -8,17 +8,19 @@
   <link rel="preload" href="/static/assets/manrope-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/assets/manrope-800.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/static/assets/locus-logo.png">
-  <link rel="stylesheet" href="/static/style.css?v=3">
+  <link rel="stylesheet" href="/static/style.css?v=4">
 </head>
 <body>
   <div id="login" class="login hidden">
     <form id="login-form" class="login-card">
       <img class="logo" src="/static/assets/locus-logo.png" alt="Locus" width="143" height="40">
-      <div><h1 style="font-size:22px">Entrar no Locus Hub</h1><p class="sub">Gestão das lojas iFood da Locus</p></div>
+      <div><h1 style="font-size:22px">Entrar no Locus Hub</h1><p class="sub">Acompanhe as lojas iFood da Locus e saiba qual precisa de você agora.</p></div>
       <label>E-mail<input name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
       <label>Senha<span class="senha-campo"><input name="senha" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required><button type="button" class="icone" id="ver-senha" aria-label="Mostrar senha" title="Mostrar senha"><svg class="ico" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
       <button type="submit">Entrar</button>
       <p id="login-erro" class="erro" role="alert"></p>
+      <button type="button" class="link" id="esqueci">Esqueci minha senha</button>
+      <p id="esqueci-txt" class="nota hidden">Peça a um administrador da Locus para criar uma senha nova para você. Ele faz isso em Equipe, no menu.</p>
     </form>
   </div>
 
@@ -27,8 +29,10 @@
       <div><img class="logo" src="/static/assets/locus-logo.png" alt="Locus" width="121" height="34"><div class="produto">HUB · IFOOD</div></div>
       <nav id="nav" aria-label="Menu principal"></nav>
       <div class="quem">
-        <div class="avatar" id="quem-iniciais"></div>
-        <div><strong id="quem-nome"></strong><div id="quem-papel" class="papel"></div></div>
+        <button type="button" id="quem" class="quem-botao" title="Minha conta e senha">
+          <span class="avatar" id="quem-iniciais"></span>
+          <span><strong id="quem-nome"></strong><span id="quem-papel" class="papel"></span></span>
+        </button>
         <button id="sair" class="icone" title="Sair" aria-label="Sair"><svg class="ico" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/></svg></button>
       </div>
     </aside>
@@ -43,13 +47,17 @@
           <div class="resultados hidden" id="resultados" role="listbox"></div>
         </div>
         <div class="periodo" id="periodo" role="group" aria-label="Período"></div>
+        <button type="button" class="pill atencao semponto hidden" id="demo" title="Lojas e números são fictícios até o iFood liberar a integração. Clique para saber mais.">Demonstração</button>
+        <button type="button" class="icone ajuda" id="ajuda" title="Como ler o Locus Hub" aria-label="Como ler o Locus Hub">?</button>
       </header>
       <main id="tela" class="tela"></main>
     </div>
+    <div id="veu" class="veu hidden"></div>
+    <nav id="barra-movel" class="barra-movel" aria-label="Atalhos"></nav>
   </div>
 
   <div id="toast" class="toast hidden" role="status"></div>
   <script>window.PADRAO_API_BASE = window.PADRAO_API_BASE || "";</script>
-  <script src="/static/app.js?v=3" defer></script>
+  <script src="/static/app.js?v=4" defer></script>
 </body>
 </html>

@@ -46,7 +46,7 @@ def sync_manual(lote: int = Query(40, ge=1, le=200), db: Session = Depends(get_d
 def sync_loja(loja_id: int, db: Session = Depends(get_db), u: Usuario = Depends(quem_edita)):
     loja = loja_ou_404(db, u, loja_id)
     if loja.status_conexao != "conectada":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Loja ainda nao conectada ao iFood")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Esta loja ainda não está conectada ao iFood")
     try:
         n = sincronizar_loja(db, loja)
     except ErroIfood as e:

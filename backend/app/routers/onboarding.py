@@ -25,13 +25,13 @@ def _codigo() -> str:
 def mensagem_whatsapp(loja: Loja, codigo: str) -> str:
     nome = loja.responsavel_nome.split()[0] if loja.responsavel_nome else "tudo bem"
     return (
-        f"Oi, {nome}! Aqui e da Locus. Para conectarmos a {loja.nome} ao nosso painel de gestao, "
-        "precisamos da sua autorizacao no iFood. E rapido:\n\n"
+        f"Oi, {nome}! Aqui é da Locus. Para conectarmos a {loja.nome} ao nosso painel de gestão, "
+        "precisamos da sua autorização no iFood. É rápido:\n\n"
         "1. Entre no Portal do Parceiro do iFood (portal.ifood.com.br)\n"
-        "2. Va em Apps > Permissoes e procure o pedido de acesso da Locus\n"
-        f"3. Confira o codigo de vinculo: *{codigo}*\n"
+        "2. Vá em Apps > Permissões e procure o pedido de acesso da Locus\n"
+        f"3. Confira o código de vínculo: *{codigo}*\n"
         "4. Toque em Aprovar\n\n"
-        "A liberacao leva ate 10 minutos. Qualquer duvida e so responder aqui."
+        "A liberação leva até 10 minutos. Qualquer dúvida é só responder aqui."
     )
 
 
@@ -58,7 +58,7 @@ def tabela(db: Session = Depends(get_db), u: Usuario = Depends(qualquer_papel)):
 def gerar_codigo(loja_id: int, db: Session = Depends(get_db), u: Usuario = Depends(quem_edita)):
     loja = loja_ou_404(db, u, loja_id)
     if loja.status_conexao == "conectada":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Loja ja conectada")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Esta loja já está conectada")
     loja.codigo_vinculo = _codigo()
     loja.codigo_gerado_em = agora()
     loja.status_conexao = "convidada"

@@ -158,3 +158,35 @@ def test_mapa_por_loja_respeita_carteira(client, admin, gestor):
         assert -30 < l["lat"] < -8 and -51 < l["lon"] < -35
         assert l["nivel"] in ("critico", "atencao", "ok")
 
+
+
+def test_inicio_fala_a_lingua_do_gestor(client, gestor, admin):
+    d = client.get("/api/inicio", headers=gestor).json()
+    assert d["itens"] and all(i["nivel"] != "ok" for i in d["itens"])
+    for i in d["itens"]:
+        assert i["passos"] and all(p["motivo"] and p["fazer"] for p in i["passos"])
+        assert "desvio" not in " ".join(i["motivos"]).lower()
+    assert d["por_gestor"] == []
+    assert client.get("/api/inicio", headers=admin).json()["por_gestor"]
+
+
+def test_acompanhamento_assumir_anotar_concluir(client, gestor, outro_gestor, leitura):
+    loja = client.get("/api/inicio", headers=gestor).json()["itens"][0]["loja_id"]
+    assert client.post(f"/api/lojas/{loja}/anotacoes", headers=leitura, json={"tipo": "assumiu"}).status_code == 403
+    assert client.post(f"/api/lojas/{loja}/anotacoes", headers=outro_gestor, json={"tipo": "assumiu"}).status_code == 404
+    assert client.post(f"/api/lojas/{loja}/anotacoes", headers=gestor, json={"tipo": "nota", "texto": " "}).status_code == 422
+    r = client.post(f"/api/lojas/{loja}/anotacoes", headers=gestor, json={"tipo": "assumiu", "texto": "Liguei para o dono"})
+    assert r.status_code == 201 and r.json()["em_andamento"]["por"] == "Daniel Souza"
+    item = next(i for i in client.get("/api/fila", headers=gestor).json()["itens"] if i["loja_id"] == loja)
+    assert item["atendimento"] and item["ultima_nota"]["texto"] == "Liguei para o dono"
+    hist = client.get(f"/api/lojas/{loja}/historico", headers=leitura).json()
+    assert any(e["classe"] == "equipe" and e["tipo"] == "assumiu" for e in hist)
+    r = client.post(f"/api/lojas/{loja}/anotacoes", headers=gestor, json={"tipo": "concluiu", "texto": "Resolvido"})
+    assert r.json()["em_andamento"] is None and r.json()["concluido"]["texto"] == "Resolvido"
+
+
+def test_trocar_a_propria_senha(client, leitura):
+    assert client.post("/api/auth/senha", headers=leitura, json={"atual": "errada", "nova": "outrasenha1"}).status_code == 409
+    assert client.post("/api/auth/senha", headers=leitura, json={"atual": "locus2026", "nova": "outrasenha1"}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": "karolaine@locus.local", "senha": "outrasenha1"}).status_code == 200
+    assert client.post("/api/auth/senha", headers=leitura, json={"atual": "outrasenha1", "nova": "locus2026"}).status_code == 200
