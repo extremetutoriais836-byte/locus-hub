@@ -116,6 +116,8 @@ class Item(Base):
     raw: Mapped[dict] = mapped_column(JSON, default=dict)
     atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
 
+    categoria: Mapped[Categoria] = relationship()
+
 
 class Mutacao(Base):
     """Registro de toda escrita feita pelo Locus Hub, gravado ANTES do envio ao iFood.

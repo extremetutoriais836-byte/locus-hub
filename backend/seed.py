@@ -133,13 +133,101 @@ def montar_raw(loja_n: int, cat_id: str, cat_nome: str, idx: int, nome: str, pre
     return {"item": item, "category": {"id": cat_id, "name": cat_nome}, "products": produtos, "optionGroups": grupos, "options": opcoes}
 
 
+def cenarios(n_lojas: int) -> dict:
+    """Cenarios do semaforo por posicao da loja. Deterministico (RNG proprio), para que
+    as etapas da carga em producao gerem o mesmo resultado em requisicoes separadas."""
+    r = random.Random(7)
+    idx = list(range(n_lojas))
+    r.shuffle(idx)
+    cen = {}
+    for i in idx[:4]:
+        cen[i] = ("op", "penalidade", "Suspensa por atraso recorrente")
+    for i in idx[4:6]:
+        cen[i] = ("op", "repasse_bloqueado", "Pendencia de documentacao")
+    for i in idx[6:10]:
+        cen[i] = ("op", "pdv_desconectado", "Sem polling ha mais de 30 min")
+    for i in idx[10:28]:
+        cen[i] = ("queda", r.uniform(0.2, 0.35))
+    for i in idx[28:40]:
+        cen[i] = ("op", "pausa", r.choice(["Pausa de 30 min pelo lojista", "Falta de entregador", "Pausa por alto volume"]))
+    for i in idx[40:70]:
+        cen[i] = ("queda", r.uniform(0.1, 0.14))
+    for i in idx[70:80]:
+        cen[i] = ("cancel", r.uniform(0.06, 0.08))
+    for i in idx[80:88]:
+        cen[i] = ("nota", r.uniform(3.6, 4.1))
+    for i in idx[88:125]:
+        cen[i] = ("op", "fechada_expediente", "Fora do horario de funcionamento")
+    return cen
+
+
+SAZONAL = [0.85, 0.8, 0.88, 0.95, 1.15, 1.3, 1.2]  # seg..dom
+
+
+def gerar_metricas(loja_id: int, pos: int, seg: str, c, ref: date) -> list[dict]:
+    """365 dias de metricas de uma loja, com RNG proprio da loja (deterministico)."""
+    r = random.Random(10_000 + pos)
+    base, vol, ticket = SEGMENTOS[seg]
+    base *= r.uniform(0.5, 1.8)
+    ticket *= r.uniform(0.85, 1.15)
+    tendencia = r.uniform(-0.15, 0.35)
+    linhas = []
+    for d in range(365):
+        dia = ref - timedelta(days=364 - d)
+        fator = SAZONAL[dia.weekday()] * (1 + tendencia * d / 365)
+        if seg == "Barraca de praia":
+            fator *= 1 + 0.35 * math.cos((dia.timetuple().tm_yday - 15) / 365 * 2 * math.pi)
+        ultimos7 = (ref - dia).days < 7
+        # semanas historicas variam pouco entre si; ruido diario se compensa
+        fat = max(0.0, base * fator * r.gauss(1, vol / 2.6))
+        nota_media = r.uniform(4.5, 4.9)
+        taxa_cancel = r.uniform(0.01, 0.03)
+        if ultimos7 and c:
+            if c[0] == "queda":
+                fat *= 1 - c[1]
+            elif c[0] == "cancel":
+                taxa_cancel = c[1]
+            elif c[0] == "nota":
+                nota_media = c[1]
+            elif c[0] == "op" and c[1] in ("penalidade", "repasse_bloqueado") and (ref - dia).days < 2:
+                fat = 0.0
+        pedidos = int(round(fat / ticket))
+        fat = round(pedidos * ticket * r.uniform(0.97, 1.03), 2) if pedidos else 0.0
+        cancel = r.binomialvariate(pedidos, taxa_cancel) if pedidos else 0
+        n_av = r.binomialvariate(pedidos, 0.12) if pedidos else 0
+        soma = min(5 * n_av, max(n_av, n_av * nota_media + r.gauss(0, 0.5 * math.sqrt(n_av)))) if n_av else 0.0
+        linhas.append({
+            "loja_id": loja_id, "data": dia, "faturamento": fat, "pedidos": pedidos, "cancelados": cancel,
+            "avaliacoes": n_av, "avaliacao_soma": round(soma, 2),
+        })
+    return linhas
+
+
+def popular_metricas(db, lojas: list) -> int:
+    """Gera e grava as metricas das lojas dadas (apaga as que ja existirem para elas)."""
+    from sqlalchemy import delete, func, select
+
+    ref = date.today() - timedelta(days=1)  # BI do iFood: dados ate o dia anterior
+    todas = list(db.scalars(select(Loja.id).order_by(Loja.id)))
+    pos = {lid: i for i, lid in enumerate(todas)}
+    cen = cenarios(len(todas))
+    ids = [l.id for l in lojas]
+    db.execute(delete(MetricaDiaria).where(MetricaDiaria.loja_id.in_(ids)))
+    linhas = []
+    for l in lojas:
+        linhas.extend(gerar_metricas(l.id, pos[l.id], l.segmento, cen.get(pos[l.id]), ref))
+    for k in range(0, len(linhas), 5000):
+        db.execute(insert(MetricaDiaria), linhas[k:k + 5000])
+    return len(linhas)
+
+
 def main():
     if settings.is_prod and not (os.getenv("SEED_SENHA") and os.getenv("SEED_CONFIRMAR") == "1"):
         sys.exit("Em ENV=prod defina SEED_SENHA e SEED_CONFIRMAR=1 (o seed APAGA o banco).")
     print(popular(recriar=True))
 
 
-def popular(recriar: bool) -> str:
+def popular(recriar: bool, com_metricas: bool = True) -> str:
     senha = os.getenv("SEED_SENHA", "locus2026")
     if recriar:
         Base.metadata.drop_all(engine)
@@ -192,70 +280,15 @@ def popular(recriar: bool) -> str:
         lojas.append((loja, seg, {}))
     db.flush()
 
-    # --- cenarios do semaforo ---
-    idx = list(range(len(lojas)))
-    R.shuffle(idx)
-    cen = {}
-    for i in idx[:4]:
-        cen[i] = ("op", "penalidade", "Suspensa por atraso recorrente")
-    for i in idx[4:6]:
-        cen[i] = ("op", "repasse_bloqueado", "Pendencia de documentacao")
-    for i in idx[6:10]:
-        cen[i] = ("op", "pdv_desconectado", "Sem polling ha mais de 30 min")
-    for i in idx[10:28]:
-        cen[i] = ("queda", R.uniform(0.2, 0.35))
-    for i in idx[28:40]:
-        cen[i] = ("op", "pausa", R.choice(["Pausa de 30 min pelo lojista", "Falta de entregador", "Pausa por alto volume"]))
-    for i in idx[40:70]:
-        cen[i] = ("queda", R.uniform(0.1, 0.14))
-    for i in idx[70:80]:
-        cen[i] = ("cancel", R.uniform(0.06, 0.08))
-    for i in idx[80:88]:
-        cen[i] = ("nota", R.uniform(3.6, 4.1))
-    for i in idx[88:125]:
-        cen[i] = ("op", "fechada_expediente", "Fora do horario de funcionamento")
-
-    # --- metricas: 365 dias por loja ---
-    metricas = []
-    sazonal = [0.85, 0.8, 0.88, 0.95, 1.15, 1.3, 1.2]  # seg..dom
-    for i, (loja, seg, _) in enumerate(lojas):
-        base, vol, ticket = SEGMENTOS[seg]
-        base *= R.uniform(0.5, 1.8)
-        ticket *= R.uniform(0.85, 1.15)
-        tendencia = R.uniform(-0.15, 0.35)
+    # --- status de operacao dos cenarios (metricas sao geradas em outra etapa) ---
+    cen = cenarios(len(lojas))
+    for i, (loja, _, _) in enumerate(lojas):
         c = cen.get(i)
         if c and c[0] == "op":
             loja.status_operacao, loja.status_detalhe = c[1], c[2]
-        for d in range(365):
-            dia = ref - timedelta(days=364 - d)
-            fator = sazonal[dia.weekday()] * (1 + tendencia * d / 365)
-            if seg == "Barraca de praia":
-                fator *= 1 + 0.35 * math.cos((dia.timetuple().tm_yday - 15) / 365 * 2 * math.pi)
-            ultimos7 = (ref - dia).days < 7
-            # semanas historicas variam pouco entre si; ruido diario se compensa
-            ruido = R.gauss(1, vol / 2.6)
-            fat = max(0.0, base * fator * ruido)
-            nota_media = R.uniform(4.5, 4.9)
-            taxa_cancel = R.uniform(0.01, 0.03)
-            if ultimos7 and c:
-                if c[0] == "queda":
-                    fat *= 1 - c[1]
-                elif c[0] == "cancel":
-                    taxa_cancel = c[1]
-                elif c[0] == "nota":
-                    nota_media = c[1]
-                elif c[0] == "op" and c[1] in ("penalidade", "repasse_bloqueado") and (ref - dia).days < 2:
-                    fat = 0.0
-            pedidos = int(round(fat / ticket))
-            fat = round(pedidos * ticket * R.uniform(0.97, 1.03), 2) if pedidos else 0.0
-            cancel = sum(1 for _ in range(pedidos) if R.random() < taxa_cancel)
-            n_av = sum(1 for _ in range(pedidos) if R.random() < 0.12)
-            metricas.append({
-                "loja_id": loja.id, "data": dia, "faturamento": fat, "pedidos": pedidos, "cancelados": cancel,
-                "avaliacoes": n_av, "avaliacao_soma": round(sum(min(5, max(1, R.gauss(nota_media, 0.5))) for _ in range(n_av)), 2),
-            })
-    for k in range(0, len(metricas), 5000):
-        db.execute(insert(MetricaDiaria), metricas[k:k + 5000])
+    if com_metricas:
+        db.flush()
+        popular_metricas(db, [l for l, _, _ in lojas])
 
     # --- cardapio (lado iFood simulado + copia local + snapshot) ---
     total_itens = 0
@@ -268,7 +301,6 @@ def popular(recriar: bool) -> str:
             cat_id = _uid("cat", n, ci)
             cat = Categoria(loja_id=loja.id, ifood_id=cat_id, nome=cat_nome, ordem=ci)
             db.add(cat)
-            db.flush()
             for nome, preco in itens:
                 preco = round(preco * R.uniform(0.9, 1.15), 1) - 0.01
                 raw = montar_raw(n, cat_id, cat_nome, ix, nome, round(preco, 2), seg)
@@ -276,7 +308,7 @@ def popular(recriar: bool) -> str:
                     raw["item"]["status"] = "UNAVAILABLE"
                 ix += 1
                 res = extrair_resumo(raw)
-                db.add(Item(loja_id=loja.id, categoria_id=cat.id, ifood_id=raw["item"]["id"], raw=copy.deepcopy(raw), **res))
+                db.add(Item(loja_id=loja.id, categoria=cat, ifood_id=raw["item"]["id"], raw=copy.deepcopy(raw), **res))
                 db.add(MockCatalogoRemoto(merchant_id=loja.merchant_id, ifood_id=raw["item"]["id"], payload=copy.deepcopy(raw)))
                 snap[raw["item"]["id"]] = res
                 total_itens += 1
@@ -335,7 +367,7 @@ def popular(recriar: bool) -> str:
     db.commit()
     db.close()
     return (
-        f"Seed ok: {len(lojas)} lojas, {len(gestores)} gestores, {len(metricas)} metricas diarias, "
+        f"Seed ok: {len(lojas)} lojas, {len(gestores)} gestores, {len(lojas) * 365 if com_metricas else 0} metricas diarias, "
         f"{total_itens} itens de catalogo, {len(avisos)} avisos. "
         f"Acessos: isaac@{DOMINIO} (admin), daniel@{DOMINIO} (gestor), karolaine@{DOMINIO} (leitura)"
     )
