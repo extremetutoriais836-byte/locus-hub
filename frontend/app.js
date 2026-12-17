@@ -252,6 +252,8 @@ const TELAS = {
       $("#f-user").addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = Object.fromEntries(new FormData(ev.target));
+        f.email = (f.email || "").trim();
+        f.senha = (f.senha || "").trim();
         f.carteira_de_id = f.carteira_de_id ? Number(f.carteira_de_id) : null;
         try { await api("/api/usuarios", { method: "POST", body: f }); fecharModal(); toast("Usuário criado"); render(); }
         catch (e) { toast(e.message, true); }
@@ -401,6 +403,8 @@ async function entrar() {
 $("#login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const f = Object.fromEntries(new FormData(ev.target));
+  f.email = (f.email || "").trim();
+  f.senha = (f.senha || "").trim();
   try {
     const r = await api("/api/auth/login", { method: "POST", body: f });
     estado.token = r.token;
