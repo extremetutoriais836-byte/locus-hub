@@ -148,3 +148,13 @@ def test_paineis(client, admin, gestor):
 def test_login_ignora_espacos_colados(client):
     r = client.post("/api/auth/login", json={"email": " isaac@locus.local ", "senha": "locus2026 \n"})
     assert r.status_code == 200
+
+
+def test_mapa_por_loja_respeita_carteira(client, admin, gestor):
+    todas = client.get("/api/mapa", headers=admin).json()["lojas"]
+    minhas = client.get("/api/mapa", headers=gestor).json()["lojas"]
+    assert len(todas) == 160 and 0 < len(minhas) < 160
+    for l in todas:
+        assert -30 < l["lat"] < -8 and -51 < l["lon"] < -35
+        assert l["nivel"] in ("critico", "atencao", "ok")
+

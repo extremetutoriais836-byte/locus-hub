@@ -14,7 +14,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .models import Loja, MetricaDiaria, Usuario
@@ -38,8 +38,11 @@ ORDEM_GRAVIDADE = {"critico": 0, "atencao": 1, "ok": 2}
 
 
 def data_referencia(db: Session) -> date:
-    d = db.scalar(select(func.max(MetricaDiaria.data)))
-    return d or (date.today() - timedelta(days=1))
+    # Guardada na sessao: cada tela chama varias funcoes daqui e a data nao muda no meio.
+    if "data_ref" not in db.info:
+        d = db.scalar(select(func.max(MetricaDiaria.data)))
+        db.info["data_ref"] = d or (date.today() - timedelta(days=1))
+    return db.info["data_ref"]
 
 
 @dataclass
@@ -151,7 +154,10 @@ def _agregado(db: Session, ids: list[int], de: date, ate: date) -> dict:
             func.coalesce(func.sum(MetricaDiaria.avaliacoes), 0),
         ).where(MetricaDiaria.loja_id.in_(ids), MetricaDiaria.data >= de, MetricaDiaria.data <= ate)
     ).one()
-    fat, ped, can, asoma, an = float(r[0]), int(r[1]), int(r[2]), float(r[3]), int(r[4])
+    return _montar(float(r[0]), int(r[1]), int(r[2]), float(r[3]), int(r[4]))
+
+
+def _montar(fat: float, ped: int, can: int, asoma: float, an: int) -> dict:
     return {
         "faturamento": round(fat, 2),
         "pedidos": ped,
@@ -203,27 +209,20 @@ def ranking_lojas(db: Session, lojas: list[Loja], dias: int = 30) -> list[dict]:
     de = ref - timedelta(days=dias - 1)
     de_ant = de - timedelta(days=dias)
     ids = [l.id for l in lojas]
-    atual = dict(
-        db.execute(
-            select(MetricaDiaria.loja_id, func.sum(MetricaDiaria.faturamento))
-            .where(MetricaDiaria.loja_id.in_(ids), MetricaDiaria.data >= de, MetricaDiaria.data <= ref)
-            .group_by(MetricaDiaria.loja_id)
-        ).all()
-    )
-    pedidos = dict(
-        db.execute(
-            select(MetricaDiaria.loja_id, func.sum(MetricaDiaria.pedidos))
-            .where(MetricaDiaria.loja_id.in_(ids), MetricaDiaria.data >= de, MetricaDiaria.data <= ref)
-            .group_by(MetricaDiaria.loja_id)
-        ).all()
-    )
-    anterior = dict(
-        db.execute(
-            select(MetricaDiaria.loja_id, func.sum(MetricaDiaria.faturamento))
-            .where(MetricaDiaria.loja_id.in_(ids), MetricaDiaria.data >= de_ant, MetricaDiaria.data < de)
-            .group_by(MetricaDiaria.loja_id)
-        ).all()
-    )
+    no_periodo = MetricaDiaria.data >= de
+    linhas = db.execute(
+        select(
+            MetricaDiaria.loja_id,
+            func.sum(case((no_periodo, MetricaDiaria.faturamento), else_=0)),
+            func.sum(case((no_periodo, MetricaDiaria.pedidos), else_=0)),
+            func.sum(case((no_periodo, 0), else_=MetricaDiaria.faturamento)),
+        )
+        .where(MetricaDiaria.loja_id.in_(ids), MetricaDiaria.data >= de_ant, MetricaDiaria.data <= ref)
+        .group_by(MetricaDiaria.loja_id)
+    ).all()
+    atual = {l: f for l, f, _, _ in linhas}
+    pedidos = {l: p for l, _, p, _ in linhas}
+    anterior = {l: a for l, _, _, a in linhas}
     saida = []
     for l in lojas:
         f = float(atual.get(l.id) or 0)
@@ -244,16 +243,43 @@ def ranking_lojas(db: Session, lojas: list[Loja], dias: int = 30) -> list[dict]:
     return saida
 
 
-def por_gestor(db: Session, dias: int = 30) -> list[dict]:
+def por_gestor(db: Session, lojas: list[Loja], avaliacoes: dict[int, Avaliacao], dias: int = 30) -> list[dict]:
+    """Resumo por gestor em 2 consultas agrupadas (antes eram ~6 por gestor)."""
     gestores = db.scalars(select(Usuario).where(Usuario.papel == "gestor").order_by(Usuario.nome)).all()
+    ref = data_referencia(db)
+    de = ref - timedelta(days=dias - 1)
+    de_ant = de - timedelta(days=dias)
+
+    def _por_gestor(ini: date, fim: date) -> dict[int, dict]:
+        linhas = db.execute(
+            select(
+                Loja.gestor_id,
+                func.coalesce(func.sum(MetricaDiaria.faturamento), 0),
+                func.coalesce(func.sum(MetricaDiaria.pedidos), 0),
+                func.coalesce(func.sum(MetricaDiaria.cancelados), 0),
+                func.coalesce(func.sum(MetricaDiaria.avaliacao_soma), 0),
+                func.coalesce(func.sum(MetricaDiaria.avaliacoes), 0),
+            )
+            .join(Loja, Loja.id == MetricaDiaria.loja_id)
+            .where(MetricaDiaria.data >= ini, MetricaDiaria.data <= fim)
+            .group_by(Loja.gestor_id)
+        ).all()
+        return {g: _montar(float(f), int(p), int(c), float(s_), int(n)) for g, f, p, c, s_, n in linhas}
+
+    atual_g = _por_gestor(de, ref)
+    ant_g = _por_gestor(de_ant, de - timedelta(days=1))
+    vazio = _montar(0.0, 0, 0, 0.0, 0)
     saida = []
     for g in gestores:
-        lojas = db.scalars(select(Loja).where(Loja.gestor_id == g.id)).all()
-        ids = [l.id for l in lojas]
-        r = resumo_periodo(db, ids, dias)
-        sem = avaliar_lojas(db, list(lojas))
+        minhas = [l for l in lojas if l.gestor_id == g.id]
         cont = {"critico": 0, "atencao": 0, "ok": 0}
-        for a in sem.values():
-            cont[a.nivel] += 1
-        saida.append({"gestor_id": g.id, "gestor": g.nome, "lojas": len(ids), "semaforo": cont, **r})
+        for l in minhas:
+            cont[avaliacoes[l.id].nivel] += 1
+        atual, anterior = atual_g.get(g.id, vazio), ant_g.get(g.id, vazio)
+        saida.append({
+            "gestor_id": g.id, "gestor": g.nome, "lojas": len(minhas), "semaforo": cont,
+            "periodo": {"de": de.isoformat(), "ate": ref.isoformat(), "dias": dias},
+            "atual": atual, "anterior": anterior,
+            "variacao": {k: _variacao(atual[k], anterior[k]) for k in ("faturamento", "pedidos", "ticket", "cancelamento", "nota")},
+        })
     return saida

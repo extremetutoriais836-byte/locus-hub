@@ -63,7 +63,7 @@ Variáveis em `backend/.env.example`. Com `CATALOG_PROVIDER=mock` tudo funciona 
 ## Deploy
 
 1. **Supabase**: as tabelas ficam no schema `locus` (fora do `public`, que a API REST do Supabase expõe), acessado por um papel próprio `locus_app`. `DATABASE_URL` usa o pooler em modo Transaction (porta **6543**), usuário `locus_app.<ref-do-projeto>`.
-2. **Vercel**: entrada em `api/index.py`; o mesmo app serve API e telas. Variáveis: `ENV=prod`, `DATABASE_URL`, `DB_SCHEMA=locus`, `JWT_SECRET`, `CRON_SECRET`, `SEED_SENHA`, `METRICS_PROVIDER=mock`, `CATALOG_PROVIDER=mock` (até homologar), `IFOOD_CLIENT_ID`, `IFOOD_CLIENT_SECRET`.
+2. **Vercel**: a API roda em `api/index.py` na região `gru1` (São Paulo, ao lado do banco em sa-east-1) e as telas saem direto da pasta `frontend` como arquivos estáticos (`vercel.json`). Variáveis: `ENV=prod`, `DATABASE_URL`, `DB_SCHEMA=locus`, `JWT_SECRET`, `CRON_SECRET`, `SEED_SENHA`, `METRICS_PROVIDER=mock`, `CATALOG_PROVIDER=mock` (até homologar), `IFOOD_CLIENT_ID`, `IFOOD_CLIENT_SECRET`.
 3. **Carga inicial**: com `SETUP_ENABLED=1`, `GET /api/setup` cria as tabelas e popula o banco, só se ele estiver vazio. Depois remova `SETUP_ENABLED`.
 3. **Agendador de 30 min**: o cron do Vercel grátis roda 1x/dia (já em `vercel.json`). O workflow `.github/workflows/sync-30min.yml` chama `/api/cron/sync` a cada 30 min assim que os segredos `LOCUS_HUB_URL` e `CRON_SECRET` existirem no GitHub.
 

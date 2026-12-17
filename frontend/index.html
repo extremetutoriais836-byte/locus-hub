@@ -3,36 +3,53 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b1b1b">
   <title>Locus Hub</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="preload" href="/static/assets/manrope-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/assets/manrope-800.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="/static/assets/locus-logo.png">
+  <link rel="stylesheet" href="/static/style.css?v=3">
 </head>
 <body>
   <div id="login" class="login hidden">
     <form id="login-form" class="login-card">
-      <div class="marca"><span class="ponto"></span>Locus Hub</div>
-      <p class="sub">Gestão das lojas iFood da Locus</p>
-      <label>E-mail<input name="email" type="email" autocomplete="username" required></label>
-      <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+      <img class="logo" src="/static/assets/locus-logo.png" alt="Locus" width="143" height="40">
+      <div><h1 style="font-size:22px">Entrar no Locus Hub</h1><p class="sub">Gestão das lojas iFood da Locus</p></div>
+      <label>E-mail<input name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label>Senha<span class="senha-campo"><input name="senha" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required><button type="button" class="icone" id="ver-senha" aria-label="Mostrar senha" title="Mostrar senha"><svg class="ico" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
       <button type="submit">Entrar</button>
-      <p id="login-erro" class="erro"></p>
+      <p id="login-erro" class="erro" role="alert"></p>
     </form>
   </div>
 
   <div id="app" class="app hidden">
-    <aside class="lateral">
-      <div class="marca"><span class="ponto"></span>Locus Hub</div>
-      <nav id="nav"></nav>
+    <aside class="lateral" id="lateral">
+      <div><img class="logo" src="/static/assets/locus-logo.png" alt="Locus" width="121" height="34"><div class="produto">HUB · IFOOD</div></div>
+      <nav id="nav" aria-label="Menu principal"></nav>
       <div class="quem">
-        <div id="quem-nome"></div>
-        <div id="quem-papel" class="papel"></div>
-        <button id="sair" class="link">Sair</button>
+        <div class="avatar" id="quem-iniciais"></div>
+        <div><strong id="quem-nome"></strong><div id="quem-papel" class="papel"></div></div>
+        <button id="sair" class="icone" title="Sair" aria-label="Sair"><svg class="ico" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/></svg></button>
       </div>
     </aside>
-    <main id="tela" class="tela"></main>
+    <div class="principal">
+      <header class="topo">
+        <button class="icone menu-movel" id="abrir-menu" aria-label="Abrir menu"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        <div class="migalha" id="migalha"></div>
+        <div class="busca">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="busca" type="search" placeholder="Buscar loja, cidade ou gestor" autocomplete="off" aria-label="Buscar loja">
+          <span class="atalho">/</span>
+          <div class="resultados hidden" id="resultados" role="listbox"></div>
+        </div>
+        <div class="periodo" id="periodo" role="group" aria-label="Período"></div>
+      </header>
+      <main id="tela" class="tela"></main>
+    </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
   <script>window.PADRAO_API_BASE = window.PADRAO_API_BASE || "";</script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=3" defer></script>
 </body>
 </html>

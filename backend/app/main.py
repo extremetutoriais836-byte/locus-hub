@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -42,6 +43,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Locus Hub", version="2.0.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 for r in (auth, painel, cardapio, avisos, onboarding, sync, usuarios, setup):
     app.include_router(r.router)

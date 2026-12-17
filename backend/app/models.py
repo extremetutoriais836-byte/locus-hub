@@ -202,3 +202,4 @@ class MockCatalogoRemoto(Base):
     merchant_id: Mapped[str] = mapped_column(String(64), index=True)
     ifood_id: Mapped[str] = mapped_column(String(64), index=True)
     payload: Mapped[dict] = mapped_column(JSON)
+
