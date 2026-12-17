@@ -27,11 +27,31 @@ CANCEL_CRITICO = 0.10
 NOTA_ATENCAO = 4.3
 
 OPERACAO_CRITICA = {
-    "penalidade": "Penalidade do iFood: a loja foi suspensa pela plataforma",
-    "repasse_bloqueado": "Repasse bloqueado: pendencia financeira impede a loja de abrir",
-    "pdv_desconectado": "PDV desconectado: o sistema de pedidos da loja parou de responder",
+    "penalidade": "Loja suspensa pelo iFood (penalidade)",
+    "repasse_bloqueado": "Repasse bloqueado: uma pendência financeira impede a loja de abrir",
+    "pdv_desconectado": "O sistema de pedidos da loja parou de responder e ela não recebe pedidos",
 }
-OPERACAO_ATENCAO = {"pausa": "Pausa ativa no iFood (reversivel)"}
+OPERACAO_ATENCAO = {"pausa": "Loja pausada no iFood"}
+
+# O que fazer em cada situacao. A tela mostra isto ao lado do motivo, para o gestor
+# nao precisar adivinhar o proximo passo.
+O_QUE_FAZER = {
+    "penalidade": "Fale com o responsável hoje e abra um chamado no Portal do Parceiro para entender e reverter a suspensão.",
+    "repasse_bloqueado": "Peça ao responsável para regularizar a pendência financeira no Portal do Parceiro.",
+    "pdv_desconectado": "Ligue para a loja agora e peça para reabrir o sistema de pedidos. Enquanto estiver desligado, ela perde vendas.",
+    "pausa": "Confirme com o responsável se a pausa é intencional e quando a loja volta.",
+    "queda": "Veja no cardápio se há itens pausados ou preço alterado e pergunte ao responsável o que mudou na semana.",
+    "cancelamento": "Pergunte ao responsável o motivo dos cancelamentos: falta de item, demora ou loja sem atender.",
+    "nota": "Leia as avaliações recentes no Portal do Parceiro e combine com a loja como responder e corrigir.",
+}
+
+
+def _reais(v: float) -> str:
+    return "R$ " + f"{v:,.0f}".replace(",", ".")
+
+
+def _pct(v: float) -> str:
+    return f"{v * 100:.0f}%"
 OPERACAO_NEUTRA = {"fechada_expediente": "Fechada fora do expediente", "aberta": "Aberta"}
 
 ORDEM_GRAVIDADE = {"critico": 0, "atencao": 1, "ok": 2}
@@ -57,11 +77,22 @@ class Avaliacao:
     cancel_7d: float = 0.0
     nota_7d: float | None = None
     pontos: float = 0.0  # para ordenar dentro do mesmo nivel
+    passos: list[dict] = field(default_factory=list)  # [{tipo, motivo, fazer}], na mesma ordem de `motivos`
 
 
 def _subir(av: Avaliacao, nivel: str):
     if ORDEM_GRAVIDADE[nivel] < ORDEM_GRAVIDADE[av.nivel]:
         av.nivel = nivel
+
+
+def _motivo(av: Avaliacao, tipo: str, texto: str, primeiro: bool = False):
+    passo = {"tipo": tipo, "motivo": texto, "fazer": O_QUE_FAZER[tipo]}
+    if primeiro:
+        av.motivos.insert(0, texto)
+        av.passos.insert(0, passo)
+    else:
+        av.motivos.append(texto)
+        av.passos.append(passo)
 
 
 def avaliar_lojas(db: Session, lojas: list[Loja]) -> dict[int, Avaliacao]:
@@ -106,9 +137,7 @@ def avaliar_lojas(db: Session, lojas: list[Loja]) -> dict[int, Avaliacao]:
             if av.queda >= QUEDA_MIN and av.desvios >= DESVIOS_MIN:
                 nivel = "critico" if av.queda >= QUEDA_CRITICA else "atencao"
                 _subir(av, nivel)
-                av.motivos.append(
-                    f"Faturamento caiu {av.queda:.0%} na semana ({av.desvios:.1f} desvios abaixo da media de 12 semanas)"
-                )
+                _motivo(av, "queda", f"Vendeu {_pct(av.queda)} menos que o normal dela: {_reais(atual)} nos últimos 7 dias, contra {_reais(media)} de média semanal")
                 av.pontos += av.queda * 100
 
         total = ped7.get(loja.id, 0)
@@ -116,27 +145,27 @@ def avaliar_lojas(db: Session, lojas: list[Loja]) -> dict[int, Avaliacao]:
             av.cancel_7d = can7.get(loja.id, 0) / total
             if av.cancel_7d >= CANCEL_CRITICO:
                 _subir(av, "critico")
-                av.motivos.append(f"Cancelamento de {av.cancel_7d:.0%} nos ultimos 7 dias")
+                _motivo(av, "cancelamento", f"{_pct(av.cancel_7d)} dos pedidos foram cancelados nos últimos 7 dias (o normal é ficar abaixo de 5%)")
                 av.pontos += av.cancel_7d * 100
             elif av.cancel_7d >= CANCEL_ATENCAO:
                 _subir(av, "atencao")
-                av.motivos.append(f"Cancelamento de {av.cancel_7d:.0%} nos ultimos 7 dias")
+                _motivo(av, "cancelamento", f"{_pct(av.cancel_7d)} dos pedidos foram cancelados nos últimos 7 dias (o normal é ficar abaixo de 5%)")
                 av.pontos += av.cancel_7d * 50
         if nota_n.get(loja.id):
             av.nota_7d = nota_soma[loja.id] / nota_n[loja.id]
             if av.nota_7d < NOTA_ATENCAO:
                 _subir(av, "atencao")
-                av.motivos.append(f"Nota media de {av.nota_7d:.1f} nas avaliacoes da semana")
+                _motivo(av, "nota", f"Nota média de {av.nota_7d:.1f} nas avaliações da semana (o esperado é 4,3 ou mais)".replace(".", ",", 1))
                 av.pontos += (5 - av.nota_7d) * 10
 
         st = loja.status_operacao
         if st in OPERACAO_CRITICA:
             _subir(av, "critico")
-            av.motivos.insert(0, OPERACAO_CRITICA[st] + (f" ({loja.status_detalhe})" if loja.status_detalhe else ""))
+            _motivo(av, st, OPERACAO_CRITICA[st] + (f". Detalhe do iFood: {loja.status_detalhe}" if loja.status_detalhe else ""), primeiro=True)
             av.pontos += 1000
         elif st in OPERACAO_ATENCAO:
             _subir(av, "atencao")
-            av.motivos.insert(0, OPERACAO_ATENCAO[st] + (f" ({loja.status_detalhe})" if loja.status_detalhe else ""))
+            _motivo(av, st, OPERACAO_ATENCAO[st] + (f". Detalhe do iFood: {loja.status_detalhe}" if loja.status_detalhe else ""), primeiro=True)
             av.pontos += 30
         saida[loja.id] = av
     return saida

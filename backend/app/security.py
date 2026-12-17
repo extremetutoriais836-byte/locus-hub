@@ -56,10 +56,10 @@ def usuario_atual(
     try:
         payload = jwt.decode(cred.credentials, settings.jwt_secret, algorithms=["HS256"])
     except jwt.PyJWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token invalido ou expirado")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sessão expirada")
     usuario = db.get(Usuario, int(payload["sub"]))
     if usuario is None or not usuario.ativo:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuario inativo")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuário desativado")
     return usuario
 
 
@@ -68,7 +68,7 @@ def exigir_papel(*papeis: str):
 
     def _dep(usuario: Usuario = Depends(usuario_atual)) -> Usuario:
         if usuario.papel not in papeis:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Seu papel nao permite esta acao")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Seu acesso é só de leitura: você não pode fazer esta alteração")
         return usuario
 
     return _dep

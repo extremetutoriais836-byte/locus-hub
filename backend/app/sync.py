@@ -17,7 +17,7 @@ from .ifood.payload import extrair_resumo
 from .models import Aviso, Categoria, Item, Loja, Mutacao, Snapshot, SyncExecucao, agora
 
 JANELA_AUTORIA = timedelta(hours=6)
-ROTULO_CAMPO = {"nome": "Nome", "descricao": "Descricao", "preco": "Preco", "status": "Status"}
+ROTULO_CAMPO = {"nome": "Nome", "descricao": "Descrição", "preco": "Preço", "status": "Status"}
 
 
 def _fmt(campo: str, valor) -> str:
@@ -83,7 +83,7 @@ def sincronizar_loja(db: Session, loja: Loja, provider: CatalogoProvider | None 
                         loja_id=loja.id,
                         tipo=campo,
                         titulo=f"{ROTULO_CAMPO[campo]} alterado: {atual['nome']}",
-                        detalhe=f"{_fmt(campo, a)} -> {_fmt(campo, d)}",
+                        detalhe=f"{_fmt(campo, a)} → {_fmt(campo, d)}",
                         origem="LOCUS" if autor else "EXTERNO",
                         autor_id=autor,
                     )
@@ -123,7 +123,7 @@ def sincronizar_loja(db: Session, loja: Loja, provider: CatalogoProvider | None 
         if status.estado != loja.status_operacao and status.estado != "fechada_expediente":
             db.add(
                 Aviso(
-                    loja_id=loja.id, tipo="operacao", titulo=f"Operacao: {status.estado.replace('_', ' ')}",
+                    loja_id=loja.id, tipo="operacao", titulo=f"Operação: {status.estado.replace('_', ' ')}",
                     detalhe=status.detalhe, origem="EXTERNO",
                 )
             )

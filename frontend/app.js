@@ -1,12 +1,13 @@
 "use strict";
 // Locus Hub: SPA sem build step. Rotas por hash.
+// A experiência é pensada em torno de uma pergunta: "qual loja precisa de mim agora e o que eu faço?".
 
 const API = window.PADRAO_API_BASE || "";
 const estado = {
   token: localStorage.getItem("lh_token"),
   usuario: null,
   naoLidos: 0,
-  criticos: 0,
+  aFazer: 0,
   dias: Number(localStorage.getItem("lh_dias")) || 30,
   lojas: null,
 };
@@ -20,13 +21,38 @@ const brlCurto = (v) => (Math.abs(v) >= 1e6 ? `R$ ${(v / 1e6).toLocaleString("pt
 const int = (v) => (v ?? 0).toLocaleString("pt-BR");
 const pct = (v, casas = 1) => (v == null ? "–" : (v * 100).toLocaleString("pt-BR", { maximumFractionDigits: casas }) + "%");
 const dataBr = (iso) => (iso ? new Date(iso + "T12:00:00").toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }) : "–");
-const dataHora = (iso) => (iso ? new Date(iso + (iso.endsWith("Z") ? "" : "Z")).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "–");
-const NIVEL = { critico: "Crítico", atencao: "Atenção", ok: "OK" };
+const comoData = (iso) => new Date(iso + (/Z|[+-]\d\d:\d\d$/.test(iso) ? "" : "Z"));
+const dataHora = (iso) => (iso ? comoData(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "–");
+const NIVEL = { critico: "Crítico", atencao: "Atenção", ok: "Tudo certo" };
 const COR_NIVEL = { critico: "#ff8a65", atencao: "#f2c46d", ok: "#6fd3a0" };
+const PAPEL = { admin: "Administrador", gestor: "Gestor de carteira", leitura: "Leitura" };
+const CONEXAO = { pendente: "Não conectada", convidada: "Convite enviado", conectada: "Conectada" };
 const iniciais = (n) => (n || "?").split(" ").slice(0, 2).map((p) => p[0]).join("").toUpperCase();
+const primeiroNome = (n) => (n || "").trim().split(" ")[0];
 const query = () => new URLSearchParams(location.hash.split("?")[1] || "");
+const plural = (n, um, varios) => `${int(n)} ${n === 1 ? um : varios}`;
+
+function haQuanto(iso) {
+  if (!iso) return "–";
+  const d = comoData(iso), min = Math.round((Date.now() - d) / 60000);
+  if (min < 1) return "agora";
+  if (min < 60) return `há ${min} min`;
+  if (min < 60 * 24) return `há ${Math.round(min / 60)} h`;
+  const dias = Math.round(min / 1440);
+  if (dias === 1) return "ontem";
+  if (dias < 30) return `há ${dias} dias`;
+  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
+}
+
+function rotuloDia(iso) {
+  const d = comoData(iso), hoje = new Date(), ontem = new Date(Date.now() - 864e5);
+  if (d.toDateString() === hoje.toDateString()) return "Hoje";
+  if (d.toDateString() === ontem.toDateString()) return "Ontem";
+  return d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+}
 
 const ICONES = {
+  inicio: '<path d="M3 11.5 12 4l9 7.5M5 10v10h5v-6h4v6h5V10"/>',
   panorama: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
   dashboard: '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
   fila: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
@@ -38,21 +64,29 @@ const ICONES = {
   sync: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5"/>',
   whats: '<path d="M21 12a9 9 0 0 1-13.4 7.9L3 21l1.2-4.4A9 9 0 1 1 21 12Z"/>',
   voltar: '<path d="m15 18-6-6 6-6"/>',
+  seta: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  ok: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  nota: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
+  mao: '<path d="M12 21a8 8 0 0 1-8-8V8a1.5 1.5 0 0 1 3 0v4V5.5a1.5 1.5 0 0 1 3 0V11 4.5a1.5 1.5 0 0 1 3 0V11 6.5a1.5 1.5 0 0 1 3 0V13l1.3-1.7a1.6 1.6 0 0 1 2.6 1.9L17 19a5 5 0 0 1-5 2Z"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
 };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONES[n] || ""}</svg>`;
 
-function variacao(v, { inverter = false, sufixo = " vs período anterior" } = {}) {
-  if (v == null) return '<span class="var">–</span>';
+function variacao(v, { inverter = false, sufixo = "" } = {}) {
+  if (v == null) return '<span class="var">sem comparação</span>';
   const bom = inverter ? v < 0 : v > 0;
   return `<span class="var ${v === 0 ? "" : bom ? "pos" : "neg"}">${v > 0 ? "▲" : v < 0 ? "▼" : ""} ${pct(Math.abs(v))}${sufixo}</span>`;
 }
 
-function toast(msg, erro = false) {
+// Mensagem curta no canto. `acao` vira um botão (ex.: Desfazer) e segura a mensagem por mais tempo.
+function toast(msg, opcoes = {}) {
+  const { erro = false, acao = null } = typeof opcoes === "boolean" ? { erro: opcoes } : opcoes;
   const t = $("#toast");
-  t.textContent = msg;
+  t.innerHTML = `<span>${esc(msg)}</span>${acao ? `<button class="link" id="toast-acao">${esc(acao.rotulo)}</button>` : ""}`;
   t.className = "toast" + (erro ? " erro" : "");
+  if (acao) $("#toast-acao").addEventListener("click", () => { t.classList.add("hidden"); acao.fn(); });
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.add("hidden"), 4200);
+  toast._t = setTimeout(() => t.classList.add("hidden"), acao ? 8000 : erro ? 6500 : 4200);
 }
 
 // ---------- API com cache curto ----------
@@ -64,19 +98,24 @@ async function api(caminho, opcoes = {}) {
     const c = cache.get(caminho);
     if (c && Date.now() - c.t < 60_000) return c.dados;
   }
-  const r = await fetch(API + caminho, {
-    ...opcoes,
-    headers: { "Content-Type": "application/json", ...(estado.token ? { Authorization: `Bearer ${estado.token}` } : {}), ...(opcoes.headers || {}) },
-    body: opcoes.body ? JSON.stringify(opcoes.body) : undefined,
-  });
+  let r;
+  try {
+    r = await fetch(API + caminho, {
+      ...opcoes,
+      headers: { "Content-Type": "application/json", ...(estado.token ? { Authorization: `Bearer ${estado.token}` } : {}), ...(opcoes.headers || {}) },
+      body: opcoes.body ? JSON.stringify(opcoes.body) : undefined,
+    });
+  } catch {
+    throw new Error("Sem conexão com o Locus Hub. Confira sua internet e tente de novo.");
+  }
   if (r.status === 401 && caminho !== "/api/auth/login") {
-    sair();
-    throw new Error("Sua sessão expirou. Entre de novo.");
+    sair("Sua sessão expirou. Entre de novo para continuar de onde parou.");
+    throw new Error("Sua sessão expirou.");
   }
   const dados = r.status === 204 ? null : await r.json().catch(() => null);
   if (!r.ok) {
     const det = dados?.detail;
-    const e = new Error(typeof det === "string" ? det : det?.erro || (Array.isArray(det) ? det.map((d) => d.msg).join("; ") : `Erro ${r.status}`));
+    const e = new Error(typeof det === "string" ? det : det?.erro || (Array.isArray(det) ? "Confira os campos preenchidos e tente de novo." : `Algo deu errado (erro ${r.status}). Tente de novo em instantes.`));
     e.detalhe = det;
     throw e;
   }
@@ -87,12 +126,16 @@ async function api(caminho, opcoes = {}) {
 
 const podeEditar = () => ["admin", "gestor"].includes(estado.usuario?.papel);
 const ehAdmin = () => estado.usuario?.papel === "admin";
+const nomeCarteira = () => (ehAdmin() ? "Todas as lojas" : estado.usuario?.papel === "leitura" ? "Carteira" : "Minha carteira");
 
 // ---------- peças de tela ----------
-function grafico(serie, campo = "faturamento") {
+// O gráfico mostra sempre 90 dias; a faixa destacada é o período escolhido no topo.
+function grafico(serie, dias = 0) {
   if (!serie?.length) return vazio("Sem dados no período", "Assim que o iFood enviar as métricas, o gráfico aparece aqui.");
-  const W = 900, H = 200, PE = 72, PD = 10, PT = 12, PB = 26;
-  const vals = serie.map((p) => p[campo]);
+  // No celular o desenho é mais estreito, para os números do eixo não ficarem espremidos.
+  const estreito = window.innerWidth < 700;
+  const W = estreito ? 420 : 900, H = 200, PE = estreito ? 58 : 72, PD = 10, PT = 12, PB = 26;
+  const vals = serie.map((p) => p.faturamento);
   const max = Math.max(...vals) * 1.08 || 1;
   const x = (i) => PE + (i * (W - PE - PD)) / Math.max(1, serie.length - 1);
   const y = (v) => H - PB - (v / max) * (H - PT - PB);
@@ -102,76 +145,88 @@ function grafico(serie, campo = "faturamento") {
     return `<line x1="${PE}" x2="${W - PD}" y1="${yy}" y2="${yy}" stroke="#ffffff12"/><text x="${PE - 8}" y="${+yy + 4}" font-size="11" fill="#9ca4b3" text-anchor="end">${esc(brlCurto(v))}</text>`;
   }).join("");
   const marcas = [0, Math.floor(serie.length / 2), serie.length - 1].map((i) => `<text x="${x(i)}" y="${H - 6}" font-size="11" fill="#9ca4b3" text-anchor="${i === 0 ? "start" : i === serie.length - 1 ? "end" : "middle"}">${esc(dataBr(serie[i].data))}</text>`).join("");
+  const ini = dias && dias < serie.length ? x(serie.length - dias) : null;
+  const faixa = ini != null ? `<rect x="${ini.toFixed(1)}" y="${PT}" width="${(W - PD - ini).toFixed(1)}" height="${H - PT - PB}" fill="#7796f214"/><line x1="${ini.toFixed(1)}" x2="${ini.toFixed(1)}" y1="${PT}" y2="${H - PB}" stroke="#7796f266" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>` : "";
   const id = "g" + Math.random().toString(36).slice(2, 7);
-  return `<div class="grafico-caixa" data-grafico='${esc(JSON.stringify(serie.map((p) => [p.data, p[campo], p.pedidos ?? null])))}' data-x0="${PE}" data-x1="${W - PD}" data-w="${W}">
-    <svg class="grafico" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Faturamento diário">
+  return `<div class="grafico-caixa" data-grafico='${esc(JSON.stringify(serie.map((p) => [p.data, p.faturamento, p.pedidos ?? null])))}' data-x0="${PE}" data-x1="${W - PD}" data-w="${W}">
+    <svg class="grafico" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Faturamento por dia nos últimos 90 dias">
       <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7796f2" stop-opacity=".35"/><stop offset="1" stop-color="#7796f2" stop-opacity="0"/></linearGradient></defs>
-      ${linhas}<polygon points="${PE},${H - PB} ${pts} ${x(vals.length - 1)},${H - PB}" fill="url(#${id})"/>
+      ${linhas}${faixa}<polygon points="${PE},${H - PB} ${pts} ${x(vals.length - 1)},${H - PB}" fill="url(#${id})"/>
       <polyline points="${pts}" fill="none" stroke="#7796f2" stroke-width="2" vector-effect="non-scaling-stroke"/>
       <line class="cursor" x1="0" x2="0" y1="${PT}" y2="${H - PB}" stroke="#ffffff40" visibility="hidden" vector-effect="non-scaling-stroke"/>
       ${marcas}
     </svg><div class="grafico-dica hidden"></div></div>`;
 }
+const tituloGrafico = (dias) => `<div class="topo-cartao"><h2>Faturamento por dia</h2><span class="nota">Últimos 90 dias${dias < 90 ? `. A faixa azul são os ${dias} dias escolhidos no topo` : ""}. Passe o dedo ou o mouse para ver cada dia.</span></div>`;
 
 function ligarGraficos(raiz) {
   $$("[data-grafico]", raiz).forEach((cx) => {
     const serie = JSON.parse(cx.dataset.grafico);
-    const svg = $("svg", cx), dica = $(".grafico-dica", cx), cursor = $(".cursor", cx);
+    const svg = $("svg", cx), dicaEl = $(".grafico-dica", cx), cursor = $(".cursor", cx);
     const x0 = +cx.dataset.x0, x1 = +cx.dataset.x1, W = +cx.dataset.w;
-    svg.addEventListener("mousemove", (e) => {
+    const mover = (clientX) => {
       const r = svg.getBoundingClientRect();
-      const vx = ((e.clientX - r.left) / r.width) * W;
+      const vx = ((clientX - r.left) / r.width) * W;
       const i = Math.max(0, Math.min(serie.length - 1, Math.round(((vx - x0) / (x1 - x0)) * (serie.length - 1))));
       const px = x0 + (i * (x1 - x0)) / Math.max(1, serie.length - 1);
       cursor.setAttribute("x1", px); cursor.setAttribute("x2", px); cursor.setAttribute("visibility", "visible");
       const [d, v, p] = serie[i];
-      dica.innerHTML = `<strong>${esc(new Date(d + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short" }))}</strong> · ${esc(brl(v))}${p != null ? ` · ${int(p)} pedidos` : ""}`;
-      dica.style.left = `${(px / W) * r.width}px`;
-      dica.style.top = "30px";
-      dica.classList.remove("hidden");
-    });
-    svg.addEventListener("mouseleave", () => { dica.classList.add("hidden"); cursor.setAttribute("visibility", "hidden"); });
+      dicaEl.innerHTML = `<strong>${esc(new Date(d + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short" }))}</strong> · ${esc(brl(v))}${p != null ? ` · ${int(p)} pedidos` : ""}`;
+      dicaEl.style.left = `${Math.max(90, Math.min(r.width - 90, (px / W) * r.width))}px`;
+      dicaEl.style.top = "30px";
+      dicaEl.classList.remove("hidden");
+    };
+    const sumir = () => { dicaEl.classList.add("hidden"); cursor.setAttribute("visibility", "hidden"); };
+    svg.addEventListener("mousemove", (e) => mover(e.clientX));
+    svg.addEventListener("touchmove", (e) => mover(e.touches[0].clientX), { passive: true });
+    svg.addEventListener("touchstart", (e) => mover(e.touches[0].clientX), { passive: true });
+    svg.addEventListener("mouseleave", sumir);
+    svg.addEventListener("touchend", () => setTimeout(sumir, 1500));
   });
 }
 
-const dica = (t) => `<span class="dica" title="${esc(t)}">?</span>`;
+// Explicação curta que abre ao passar o mouse, ao focar e ao tocar (funciona no celular).
+const dica = (t) => `<button type="button" class="dica" data-dica="${esc(t)}" aria-label="${esc(t)}">?</button>`;
 
 function kpis(resumo) {
-  const a = resumo.atual, v = resumo.variacao;
+  const a = resumo.atual, v = resumo.variacao, n = resumo.periodo.dias;
+  const comp = ` vs ${n} dias antes`;
   const c = (rot, val, vari, d) => `<div class="cartao kpi"><div class="rotulo">${rot}${d ? dica(d) : ""}</div><div class="valor">${val}</div>${vari}</div>`;
   return `<div class="grade g4">
-    ${c("Faturamento", brl(a.faturamento), variacao(v.faturamento), "Soma do valor dos pedidos concluídos no período.")}
-    ${c("Pedidos", int(a.pedidos), variacao(v.pedidos))}
-    ${c("Ticket médio", brl(a.ticket), variacao(v.ticket), "Faturamento dividido pelo número de pedidos.")}
-    ${c("Cancelamento", pct(a.cancelamento), variacao(v.cancelamento, { inverter: true }), "Pedidos cancelados sobre o total de pedidos. Acima de 5% acende atenção; acima de 10%, crítico.")}
-    ${c("Avaliação média", a.nota ? a.nota.toLocaleString("pt-BR", { minimumFractionDigits: 1 }) + " ★" : "–", `<span class="var">${int(a.avaliacoes)} avaliações</span>`, "Média das notas dos clientes no iFood. Abaixo de 4,3 na semana acende atenção.")}
+    ${c("Faturamento", brl(a.faturamento), variacao(v.faturamento, { sufixo: comp }), "Soma do valor dos pedidos concluídos no período.")}
+    ${c("Pedidos", int(a.pedidos), variacao(v.pedidos, { sufixo: comp }))}
+    ${c("Ticket médio", brl(a.ticket), variacao(v.ticket, { sufixo: comp }), "Quanto cada pedido vale em média: faturamento dividido pelo número de pedidos.")}
+    ${c("Cancelamento", pct(a.cancelamento), variacao(v.cancelamento, { inverter: true, sufixo: comp }), "De cada 100 pedidos, quantos foram cancelados. Acima de 5% a loja entra em atenção; acima de 10%, em crítico.")}
+    ${c("Avaliação média", a.nota ? a.nota.toLocaleString("pt-BR", { minimumFractionDigits: 1 }) + " ★" : "–", `<span class="var">${int(a.avaliacoes)} avaliações</span>`, "Média das notas dos clientes no iFood. Abaixo de 4,3 na semana a loja entra em atenção.")}
   </div>`;
 }
 
-const semaforo = (s, link = false) => `<div class="semaforo">${["critico", "atencao", "ok"].map((n) =>
-  link ? `<a class="pill ${n}" href="#/fila?nivel=${n}">${s[n]} ${NIVEL[n].toLowerCase()}</a>` : `<span class="pill ${n}">${s[n]} ${NIVEL[n].toLowerCase()}</span>`).join("")}</div>`;
+const semaforo = (s, link = false) => `<div class="semaforo">${["critico", "atencao", "ok"].map((n) => {
+  const txt = `${s[n]} ${n === "ok" ? "tudo certo" : NIVEL[n].toLowerCase()}`;
+  return link ? `<a class="pill ${n}" href="#/fila?${n === "ok" ? "aba=ok" : "nivel=" + n}">${txt}</a>` : `<span class="pill ${n}">${txt}</span>`;
+}).join("")}</div>`;
 
-const vazio = (titulo, texto = "") => `<div class="vazio"><strong>${esc(titulo)}</strong>${esc(texto)}</div>`;
+const vazio = (titulo, texto = "", acao = "") => `<div class="vazio"><strong>${esc(titulo)}</strong>${esc(texto)}${acao}</div>`;
 
 function esqueleto() {
   const b = (h, w = "100%") => `<div class="esqueleto" style="height:${h}px;width:${w}"></div>`;
-  return `<div class="cabeca"><div style="width:100%;display:grid;gap:8px">${b(28, "260px")}${b(16, "420px")}</div></div>
-    <div class="grade g4">${b(108)}${b(108)}${b(108)}${b(108)}${b(108)}</div><div class="mt">${b(240)}</div><div class="mt">${b(300)}</div>`;
+  return `<div class="cabeca"><div style="width:100%;display:grid;gap:8px">${b(28, "260px")}${b(16, "min(420px,90%)")}</div></div>
+    <div class="grade g4">${b(96)}${b(96)}${b(96)}</div><div class="mt">${b(180)}</div><div class="mt">${b(180)}</div>`;
 }
 
-// Tabela com ordenação por coluna e busca, toda no navegador.
+// Tabela com ordenação por coluna e busca, toda no navegador. No celular cada linha vira um cartão.
 function tabela(id, colunas, linhas, { ordem, busca, limite = 500, chave = "loja_id", vazioTxt = "Nenhuma loja encontrada." } = {}) {
   const st = (tabela._st[id] ||= { ordem: ordem || colunas.find((c) => c.ordem)?.campo, desc: true, filtro: "" });
   const f = st.filtro.trim().toLowerCase();
-  let ls = f ? linhas.filter((l) => busca(l).toLowerCase().includes(f)) : [...linhas];
+  let ls = f && busca ? linhas.filter((l) => busca(l).toLowerCase().includes(f)) : [...linhas];
   const col = colunas.find((c) => c.campo === st.ordem);
   if (col) ls.sort((a, b) => {
     const va = col.valor ? col.valor(a) : a[col.campo], vb = col.valor ? col.valor(b) : b[col.campo];
     const r = va == null ? 1 : vb == null ? -1 : typeof va === "string" ? va.localeCompare(vb, "pt-BR") : va - vb;
     return st.desc ? -r : r;
   });
-  const corpo = ls.slice(0, limite).map((l) => `<tr class="clicavel" data-loja="${l[chave]}">${colunas.map((c) => `<td class="${c.num ? "num" : ""}">${c.html(l)}</td>`).join("")}</tr>`).join("");
-  return `<div class="tabela" data-tabela="${id}"><table><thead><tr>${colunas.map((c) => `<th class="${c.num ? "num" : ""}" ${c.ordem !== false ? `data-ordem="${c.campo}"` : ""}>${c.titulo}${st.ordem === c.campo ? ` <span class="seta">${st.desc ? "↓" : "↑"}</span>` : ""}</th>`).join("")}</tr></thead>
+  const corpo = ls.slice(0, limite).map((l) => `<tr class="clicavel" data-loja="${l[chave]}">${colunas.map((c) => `<td class="${c.num ? "num" : ""}" data-rot="${esc(c.titulo)}">${c.html(l)}</td>`).join("")}</tr>`).join("");
+  return `<div class="tabela" data-tabela="${id}"><table class="empilha"><thead><tr>${colunas.map((c) => `<th class="${c.num ? "num" : ""}" ${c.ordem !== false ? `data-ordem="${c.campo}" title="Ordenar por ${esc(c.titulo.toLowerCase())}"` : ""}>${c.titulo}${st.ordem === c.campo ? ` <span class="seta">${st.desc ? "↓" : "↑"}</span>` : ""}</th>`).join("")}</tr></thead>
     <tbody>${corpo || `<tr><td colspan="${colunas.length}">${vazio(vazioTxt)}</td></tr>`}</tbody></table>
     ${ls.length > limite ? `<p class="nota">Mostrando ${limite} de ${ls.length}. Use a busca para achar uma loja.</p>` : ""}</div>`;
 }
@@ -187,18 +242,21 @@ function ligarTabela(raiz, id, redesenhar) {
 }
 
 function ligarLinhasLoja(raiz) {
-  $$("[data-loja]", raiz).forEach((tr) => tr.addEventListener("click", (e) => {
-    if (e.target.closest("a,button,input")) return;
+  $$("tr[data-loja]", raiz).forEach((tr) => tr.addEventListener("click", (e) => {
+    if (e.target.closest("a,button,input,select")) return;
     location.hash = `#/loja/${tr.dataset.loja}`;
   }));
 }
 
-const COLS_RANKING = [
-  { titulo: "Loja", campo: "nome", html: (l) => `${esc(l.nome)}<div class="sec-txt">${esc(l.uf)}${l.gestor ? " · " + esc(l.gestor) : ""}</div>` },
+const linkLoja = (id, nome) => `<a class="nome-loja" href="#/loja/${id}">${esc(nome)}</a>`;
+const subLoja = (l) => [l.cidade ? `${l.cidade}/${l.uf}` : l.uf, ehAdmin() ? l.gestor : null].filter(Boolean).map(esc).join(" · ");
+
+const COLS_RANKING = () => [
+  { titulo: "Loja", campo: "nome", html: (l) => `${linkLoja(l.loja_id, l.nome)}<div class="sec-txt">${subLoja(l)}</div>` },
   { titulo: "Faturamento", campo: "faturamento", num: true, html: (l) => brl(l.faturamento) },
   { titulo: "Pedidos", campo: "pedidos", num: true, html: (l) => int(l.pedidos) },
-  { titulo: "Ticket", campo: "ticket", num: true, html: (l) => brl(l.ticket) },
-  { titulo: "Variação", campo: "variacao", num: true, html: (l) => variacao(l.variacao, { sufixo: "" }) },
+  { titulo: "Ticket médio", campo: "ticket", num: true, html: (l) => brl(l.ticket) },
+  { titulo: "Variação", campo: "variacao", num: true, html: (l) => variacao(l.variacao) },
 ];
 
 function busca(campoTabela, placeholder = "Filtrar lojas") {
@@ -220,116 +278,330 @@ function blocoTabela(el, id, gerar) {
   ligarBusca(el, id, desenhar);
 }
 
+// ---------- loja que precisa de atenção: motivo, o que fazer e quem está cuidando ----------
+const FRASE_WHATS = {
+  queda: (n) => `Vi que as vendas da ${n} no iFood caíram nesta semana e queria entender com você o que mudou.`,
+  cancelamento: (n) => `Vi que os cancelamentos da ${n} no iFood subiram nesta semana e queria entender o motivo.`,
+  nota: (n) => `Vi que a nota da ${n} no iFood caiu nesta semana e queria combinar com você como melhorar.`,
+  pdv_desconectado: (n) => `O sistema de pedidos da ${n} parou de responder ao iFood e a loja não está recebendo pedidos.`,
+  penalidade: (n) => `A ${n} aparece suspensa no iFood e quero te ajudar a resolver.`,
+  repasse_bloqueado: (n) => `A ${n} está com o repasse bloqueado no iFood por uma pendência financeira.`,
+  pausa: (n) => `Vi que a ${n} está pausada no iFood. É intencional?`,
+};
+
+function linkWhats(l) {
+  let num = (l.whatsapp || "").replace(/\D/g, "");
+  if (!num) return "";
+  if (num.length <= 11) num = "55" + num;
+  const frase = (FRASE_WHATS[l.passos?.[0]?.tipo] || ((n) => `Queria falar com você sobre a ${n} no iFood.`))(l.nome);
+  const msg = `Oi, ${primeiroNome(l.responsavel) || "tudo bem"}! Aqui é ${primeiroNome(estado.usuario.nome)}, da Locus. ${frase} Consegue falar agora?`;
+  return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
+}
+
+function passosHtml(passos) {
+  return `<ul class="passos">${passos.map((p) => `<li><div class="motivo">${esc(p.motivo)}</div><div class="fazer"><b>O que fazer:</b> ${esc(p.fazer)}</div></li>`).join("")}</ul>`;
+}
+
+function atendimentoHtml(l) {
+  const a = l.atendimento, n = l.ultima_nota;
+  const nota = n && n.texto ? `<div class="nota-equipe">“${esc(n.texto)}” <span class="sec-txt">${esc(primeiroNome(n.por))}, ${haQuanto(n.em)}</span></div>` : "";
+  if (a) return `<div class="atendimento"><span class="pill locus semponto">${ico("mao")} ${a.por_id === estado.usuario.id ? "Você está cuidando" : esc(primeiroNome(a.por)) + " está cuidando"} · ${haQuanto(a.em)}</span>${nota}</div>`;
+  if (l.concluido && l.nivel !== "ok") return `<div class="atendimento"><span class="sec-txt">Último atendimento concluído por ${esc(primeiroNome(l.concluido.por))} ${haQuanto(l.concluido.em)}, mas a loja continua com pendência.</span>${nota}</div>`;
+  return nota ? `<div class="atendimento">${nota}</div>` : "";
+}
+
+function acoesLoja(l, { abrir = true } = {}) {
+  const w = linkWhats(l), b = [];
+  if (podeEditar()) {
+    if (!l.atendimento && l.nivel !== "ok") b.push(`<button data-acomp="assumiu">${ico("mao")} Assumir</button>`);
+    if (l.atendimento) b.push(`<button data-acomp="concluiu">${ico("ok")} Concluir</button>`);
+    b.push(`<button class="sec" data-acomp="nota">${ico("nota")} Anotar</button>`);
+  }
+  if (w) b.push(`<a class="botao sec" href="${esc(w)}" target="_blank" rel="noopener" title="Abre o WhatsApp com uma mensagem pronta. Você revisa antes de enviar.">${ico("whats")} WhatsApp</a>`);
+  if (abrir) b.push(`<a class="botao sec" href="#/loja/${l.loja_id}">Abrir loja ${ico("seta")}</a>`);
+  return `<div class="acoes-loja">${b.join("")}</div>`;
+}
+
+function cartaoLoja(l) {
+  return `<article class="cartao-loja ${l.nivel}" data-cartao="${l.loja_id}">
+    <header><div><span class="pill ${l.nivel}">${NIVEL[l.nivel]}</span> ${linkLoja(l.loja_id, l.nome)}
+      <div class="sec-txt">${subLoja(l)} · ${esc(l.status_texto)}</div></div>
+      <div class="num"><b>${brl(l.fat_7d)}</b><div class="sec-txt">vendidos em 7 dias</div></div></header>
+    ${passosHtml(l.passos)}${atendimentoHtml(l)}${acoesLoja(l)}</article>`;
+}
+
+// Liga os botões Assumir / Anotar / Concluir de qualquer lista de lojas.
+function ligarAcompanhamento(raiz, lojas) {
+  const porId = new Map(lojas.map((l) => [String(l.loja_id), l]));
+  $$("[data-acomp]", raiz).forEach((b) => b.addEventListener("click", () => {
+    const l = porId.get(b.closest("[data-cartao]").dataset.cartao);
+    acompanhar(l, b.dataset.acomp, b);
+  }));
+}
+
+async function acompanhar(l, tipo, botao) {
+  const enviar = async (texto = "") => {
+    await api(`/api/lojas/${l.loja_id}/anotacoes`, { method: "POST", body: { tipo, texto } });
+    toast({ assumiu: `Você assumiu a ${l.nome}. A equipe já vê que está com você.`, nota: "Anotação salva no histórico da loja.", concluiu: `Atendimento da ${l.nome} concluído.` }[tipo]);
+    atualizarContadores();
+    render({ manter: true });
+  };
+  if (tipo === "assumiu") {
+    botao.disabled = true;
+    try { await enviar(); } catch (e) { botao.disabled = false; toast(e.message, true); }
+    return;
+  }
+  const concluir = tipo === "concluiu";
+  modal(`<h2>${concluir ? "Concluir atendimento" : "Anotar"} · ${esc(l.nome)}</h2>
+    <label>${concluir ? "O que foi feito? (opcional)" : "O que aconteceu ou o que ficou combinado?"}<textarea id="acomp-texto" maxlength="1000" placeholder="${concluir ? "Ex.: dono religou o sistema, loja voltou a receber pedidos" : "Ex.: falei com a Ana, ela repõe o estoque amanhã"}"></textarea></label>
+    <p class="nota">${concluir ? "Se a loja continuar com pendência, ela volta para a lista A fazer." : "Fica no histórico da loja, visível para quem acompanha esta carteira."}</p>
+    <div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="acomp-salvar">${concluir ? "Concluir" : "Salvar anotação"}</button></div>`);
+  $("#acomp-texto").focus();
+  $("#acomp-salvar").addEventListener("click", async (e) => {
+    const texto = $("#acomp-texto").value.trim();
+    if (!concluir && !texto) return toast("Escreva a anotação antes de salvar.", true);
+    e.currentTarget.disabled = true;
+    try { await enviar(texto); fecharModal(); } catch (err) { e.currentTarget.disabled = false; toast(err.message, true); }
+  });
+}
+
+// ---------- avisos: texto legível a partir do tipo ----------
+const ROT_AVISO = { preco: "Preço alterado", status: "Item pausado ou reativado", nome: "Nome alterado", descricao: "Descrição alterada", item_novo: "Item novo", item_removido: "Item removido", operacao: "Operação da loja" };
+function textoAviso(a) {
+  const depois = (a.titulo || "").split(": ").slice(1).join(": ");
+  const titulo = ROT_AVISO[a.tipo] ? `${ROT_AVISO[a.tipo]}${depois ? ": " + depois : ""}` : a.titulo;
+  const detalhe = (a.detalhe ?? a.texto ?? "").replace(/ -> /g, " → ").replace(/\ba venda\b/g, "à venda");
+  return { titulo, detalhe };
+}
+const origemAviso = (a) => (a.origem === "LOCUS" ? `<span class="pill locus semponto">Feito pela Locus${a.autor || a.por ? " · " + esc(primeiroNome(a.autor || a.por)) : ""}</span>` : `<span class="pill neutro semponto">Feito fora do painel</span>`);
+
 // ---------- telas ----------
 const TELAS = {
+  async inicio(el) {
+    const d = await api("/api/inicio");
+    estado.naoLidos = d.avisos.nao_lidos;
+    estado.aFazer = d.itens.filter((i) => !i.atendimento).length;
+    menu();
+    const u = estado.usuario, h = new Date().getHours();
+    const fazer = d.itens.filter((i) => !i.atendimento), andamento = d.itens.filter((i) => i.atendimento);
+    const meus = andamento.filter((i) => i.atendimento.por_id === u.id);
+    const s = d.semana, a = s.atual, pend = d.conexao.pendente + d.conexao.convidada;
+    const frase = !d.total_lojas ? "Você ainda não tem lojas na carteira. Peça a um administrador para vincular as suas."
+      : !d.itens.length ? `Nenhuma das ${d.total_lojas} lojas precisa de você agora.`
+      : `${plural(d.contagem.critico, "loja crítica", "lojas críticas")} e ${plural(d.contagem.atencao, "em atenção", "em atenção")} entre ${d.total_lojas}. ${andamento.length ? `${plural(andamento.length, "já está", "já estão")} em atendimento.` : "Nenhuma em atendimento ainda."}`;
+    const MOSTRAR = 5;
+    el.innerHTML = `<div class="cabeca"><div><h1>${h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite"}, ${esc(primeiroNome(u.nome))}</h1>
+        <p class="sub">${esc(frase)}</p></div>${d.total_lojas ? semaforo(d.contagem, true) : ""}</div>
+      ${u.papel === "leitura" ? `<div class="alerta info" style="margin-bottom:14px"><span>Você acompanha a carteira de <b>${esc(u.carteira_de || "um gestor")}</b>. Seu acesso é de leitura: dá para ver tudo, sem alterar.</span></div>` : ""}
+      <section><div class="titulo-secao"><h2>Por onde começar</h2>${fazer.length > MOSTRAR ? `<a href="#/fila">Ver as ${fazer.length} da fila ${ico("seta")}</a>` : ""}</div>
+        ${fazer.length ? `<div class="lista-cartoes">${fazer.slice(0, MOSTRAR).map(cartaoLoja).join("")}</div>`
+          : `<div class="cartao">${vazio(d.itens.length ? "Tudo que estava pendente já tem alguém cuidando" : "Tudo certo por aqui", d.itens.length ? "Acompanhe abaixo o que está em andamento." : "Nenhuma loja com queda fora do normal, cancelamento alto, nota baixa ou problema de operação.")}</div>`}
+      </section>
+      ${andamento.length ? `<section class="mt2"><div class="titulo-secao"><h2>Em andamento${meus.length && meus.length !== andamento.length ? ` · ${meus.length} com você` : ""}</h2><a href="#/fila?aba=andamento">Ver todas ${ico("seta")}</a></div>
+        <div class="cartao lista-simples">${andamento.slice(0, 6).map((i) => `<a href="#/loja/${i.loja_id}"><span class="ponto-nivel ${i.nivel}"></span><span><b>${esc(i.nome)}</b><span class="sec-txt"> · ${i.atendimento.por_id === u.id ? "com você" : "com " + esc(primeiroNome(i.atendimento.por))} ${haQuanto(i.atendimento.em)}</span>${i.ultima_nota?.texto ? `<div class="sec-txt">“${esc(i.ultima_nota.texto)}”</div>` : ""}</span>${ico("seta")}</a>`).join("")}</div></section>` : ""}
+      <div class="grade g3 mt2">
+        <a class="cartao atalho" href="#/dashboard"><div class="rotulo">${esc(nomeCarteira())} · últimos 7 dias</div><div class="valor">${brl(a.faturamento)}</div>${variacao(s.variacao.faturamento, { sufixo: " vs 7 dias antes" })}
+          <div class="sec-txt">${int(a.pedidos)} pedidos · cancelamento ${pct(a.cancelamento)}${a.nota ? ` · nota ${a.nota.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}` : ""}</div></a>
+        <a class="cartao atalho" href="#/avisos${d.avisos.nao_lidos ? "?f=nao_lidos" : ""}"><div class="rotulo">Mudanças que você ainda não viu</div><div class="valor">${int(d.avisos.nao_lidos)}</div>
+          ${d.avisos.recentes.length ? d.avisos.recentes.slice(0, 2).map((x) => `<div class="sec-txt corta">${esc(textoAviso(x).titulo)} · ${esc(x.loja)}</div>`).join("") : '<div class="sec-txt">Nada novo no cardápio ou na operação das lojas.</div>'}</a>
+        <a class="cartao atalho" href="#/onboarding"><div class="rotulo">Lojas ainda não conectadas ao iFood</div><div class="valor">${int(pend)}</div>
+          <div class="sec-txt">${pend ? `${d.conexao.pendente} sem convite · ${d.conexao.convidada} aguardando o lojista aprovar` : "Todas as lojas já autorizaram a Locus."}</div></a>
+      </div>
+      ${d.por_gestor.length ? `<section class="mt2"><div class="titulo-secao"><h2>Como está cada gestor</h2><a href="#/panorama">Comparar resultados ${ico("seta")}</a></div>
+        <div class="cartao"><div class="tabela"><table class="empilha"><thead><tr><th>Gestor</th><th class="num">Lojas</th><th class="num">Críticas</th><th class="num">Em atenção</th><th class="num">Em atendimento</th></tr></thead><tbody>
+        ${d.por_gestor.map((g) => `<tr class="clicavel" data-gestor="${esc(g.gestor)}"><td data-rot="Gestor"><b>${esc(g.gestor)}</b></td><td class="num" data-rot="Lojas">${g.lojas}</td><td class="num" data-rot="Críticas">${g.critico ? `<span class="pill critico semponto">${g.critico}</span>` : "0"}</td><td class="num" data-rot="Em atenção">${g.atencao ? `<span class="pill atencao semponto">${g.atencao}</span>` : "0"}</td><td class="num" data-rot="Em atendimento">${g.em_atendimento} de ${g.critico + g.atencao}</td></tr>`).join("")}
+        </tbody></table></div><p class="nota">Clique num gestor para ver a fila dele.</p></div></section>` : ""}
+      <p class="nota mt2">Números do iFood até ${dataBr(d.dados_ate).replace(/\.$/, "")}. O dia de hoje entra amanhã.</p>`;
+    ligarAcompanhamento(el, d.itens);
+    $$("[data-gestor]", el).forEach((tr) => tr.addEventListener("click", () => (location.hash = `#/fila?gestor=${encodeURIComponent(tr.dataset.gestor)}`)));
+    boasVindas();
+  },
+
   async panorama(el) {
     const d = await api(`/api/panorama?dias=${estado.dias}`);
-    el.innerHTML = `<div class="cabeca"><div><h1>Panorama</h1><p class="sub">Empresa inteira · ${d.total_lojas} lojas · ${dataBr(d.resumo.periodo.de)} a ${dataBr(d.resumo.periodo.ate)} (dados do iFood até ontem)</p></div>${semaforo(d.semaforo, true)}</div>
+    el.innerHTML = `<div class="cabeca"><div><h1>Visão da empresa</h1><p class="sub">${d.total_lojas} lojas · ${dataBr(d.resumo.periodo.de)} a ${dataBr(d.resumo.periodo.ate)}, comparado aos ${d.resumo.periodo.dias} dias anteriores</p></div>${semaforo(d.semaforo, true)}</div>
       ${kpis(d.resumo)}
-      <div class="cartao mt"><div class="topo-cartao"><h2>Faturamento diário · 90 dias</h2><span class="nota">Passe o mouse para ver cada dia</span></div>${grafico(d.serie)}</div>
-      <div class="cartao mt"><div class="topo-cartao"><h2>Por gestor</h2><span class="nota">Clique no semáforo para abrir a fila</span></div><div class="tabela"><table><thead><tr><th>Gestor</th><th class="num">Lojas</th><th class="num">Faturamento</th><th class="num">Variação</th><th class="num">Ticket</th><th class="num">Cancel.</th><th>Semáforo</th></tr></thead><tbody>
-        ${d.por_gestor.map((g) => `<tr><td><strong>${esc(g.gestor)}</strong></td><td class="num">${g.lojas}</td><td class="num">${brl(g.atual.faturamento)}</td><td class="num">${variacao(g.variacao.faturamento, { sufixo: "" })}</td><td class="num">${brl(g.atual.ticket)}</td><td class="num">${pct(g.atual.cancelamento)}</td><td>${semaforo(g.semaforo)}</td></tr>`).join("")}
+      <div class="cartao mt">${tituloGrafico(estado.dias)}${grafico(d.serie, estado.dias)}</div>
+      <div class="cartao mt"><div class="topo-cartao"><h2>Resultado por gestor</h2><span class="nota">Clique num gestor para ver a fila dele</span></div><div class="tabela"><table class="empilha"><thead><tr><th>Gestor</th><th class="num">Lojas</th><th class="num">Faturamento</th><th class="num">Variação</th><th class="num">Ticket médio</th><th class="num">Cancelamento</th><th>Situação das lojas</th></tr></thead><tbody>
+        ${d.por_gestor.map((g) => `<tr class="clicavel" data-gestor="${esc(g.gestor)}"><td data-rot="Gestor"><strong>${esc(g.gestor)}</strong></td><td class="num" data-rot="Lojas">${g.lojas}</td><td class="num" data-rot="Faturamento">${brl(g.atual.faturamento)}</td><td class="num" data-rot="Variação">${variacao(g.variacao.faturamento)}</td><td class="num" data-rot="Ticket médio">${brl(g.atual.ticket)}</td><td class="num" data-rot="Cancelamento">${pct(g.atual.cancelamento)}</td><td data-rot="Situação">${semaforo(g.semaforo)}</td></tr>`).join("")}
       </tbody></table></div></div>
       <div class="grade g2 mt">
-        <div class="cartao"><h2>Maiores faturamentos</h2><div id="t-top"></div></div>
-        <div class="cartao"><h2>Maiores quedas</h2><div id="t-quedas"></div></div>
+        <div class="cartao"><h2>Quem mais vendeu</h2><div id="t-top"></div></div>
+        <div class="cartao"><h2>Quem mais caiu</h2><div id="t-quedas"></div></div>
       </div>`;
-    const cols = COLS_RANKING.map((c) => ({ ...c, ordem: false }));
+    const cols = COLS_RANKING().map((c) => ({ ...c, ordem: false }));
     $("#t-top", el).innerHTML = tabela("top", cols, d.ranking.slice(0, 10), { ordem: "-" });
     $("#t-quedas", el).innerHTML = tabela("quedas", cols, [...d.ranking].filter((r) => r.variacao != null).sort((a, b) => a.variacao - b.variacao).slice(0, 10), { ordem: "-" });
     ligarLinhasLoja(el);
+    $$("[data-gestor]", el).forEach((tr) => tr.addEventListener("click", () => (location.hash = `#/fila?gestor=${encodeURIComponent(tr.dataset.gestor)}`)));
     ligarGraficos(el);
   },
 
   async dashboard(el) {
     const d = await api(`/api/dashboard?dias=${estado.dias}`);
-    const titulo = ehAdmin() ? "Dashboard" : estado.usuario.papel === "leitura" ? "Carteira" : "Minha carteira";
-    el.innerHTML = `<div class="cabeca"><div><h1>${titulo}</h1><p class="sub">${d.total_lojas} lojas · ${dataBr(d.resumo.periodo.de)} a ${dataBr(d.resumo.periodo.ate)} (dados do iFood até ontem)</p></div>${semaforo(d.semaforo, true)}</div>
+    if (!d.total_lojas) { el.innerHTML = `<h1>${nomeCarteira()}</h1><div class="cartao mt">${vazio("Nenhuma loja na sua carteira ainda", "Peça a um administrador da Locus para vincular as suas lojas.")}</div>`; return; }
+    el.innerHTML = `<div class="cabeca"><div><h1>${nomeCarteira()}</h1><p class="sub">${d.total_lojas} lojas · ${dataBr(d.resumo.periodo.de)} a ${dataBr(d.resumo.periodo.ate)}, comparado aos ${d.resumo.periodo.dias} dias anteriores</p></div>${semaforo(d.semaforo, true)}</div>
       ${kpis(d.resumo)}
-      <div class="cartao mt"><div class="topo-cartao"><h2>Faturamento diário · 90 dias</h2><span class="nota">Passe o mouse para ver cada dia</span></div>${grafico(d.serie)}</div>
-      <div class="cartao mt"><div class="topo-cartao"><h2>Lojas</h2><div class="filtros">${busca("carteira", "Filtrar por loja, UF ou gestor")}</div></div><div id="carteira"></div><p class="nota">Clique numa coluna para ordenar e numa loja para abrir.</p></div>`;
-    blocoTabela(el, "carteira", () => tabela("carteira", COLS_RANKING, d.ranking, { busca: (l) => `${l.nome} ${l.uf} ${l.gestor || ""}`, ordem: "faturamento" }));
+      <div class="cartao mt">${tituloGrafico(estado.dias)}${grafico(d.serie, estado.dias)}</div>
+      <div class="cartao mt"><div class="topo-cartao"><h2>Lojas</h2><div class="filtros">${busca("carteira", ehAdmin() ? "Filtrar por loja, estado ou gestor" : "Filtrar por loja")}</div></div><div id="carteira"></div><p class="nota">Clique no título de uma coluna para ordenar e numa loja para abrir.</p></div>`;
+    blocoTabela(el, "carteira", () => tabela("carteira", COLS_RANKING(), d.ranking, { busca: (l) => `${l.nome} ${l.uf} ${l.gestor || ""}`, ordem: "faturamento" }));
     ligarGraficos(el);
   },
 
   async fila(el) {
-    const nivel = query().get("nivel") || "";
+    const q = query();
+    const nivel = ["critico", "atencao"].includes(q.get("nivel")) ? q.get("nivel") : "";
+    const aba = q.get("nivel") === "ok" ? "ok" : ["andamento", "ok"].includes(q.get("aba")) ? q.get("aba") : "fazer";
+    const gestor = q.get("gestor") || "";
     const d = await api("/api/fila");
-    const itens = nivel ? d.itens.filter((f) => f.nivel === nivel) : d.itens;
-    el.innerHTML = `<div class="cabeca"><div><h1>Fila de trabalho</h1><p class="sub">Comece de cima: lojas ordenadas por gravidade, com o motivo por extenso. Loja fechada fora do horário não é problema.</p></div></div>
-      <div class="cartao"><div class="topo-cartao"><div class="filtros">${["", "critico", "atencao", "ok"].map((n) => `<button class="sec ${n === nivel ? "ativo" : ""}" data-nivel="${n}">${n ? `<span class="pill ${n} semponto" style="padding:0">${NIVEL[n]}</span> ${d.contagem[n]}` : `Todas ${d.itens.length}`}</button>`).join("")}</div>
-      <div class="filtros">${busca("fila", "Filtrar por loja, cidade ou gestor")}</div></div><div id="fila"></div></div>`;
-    $$("[data-nivel]", el).forEach((b) => b.addEventListener("click", () => (location.hash = "#/fila" + (b.dataset.nivel ? `?nivel=${b.dataset.nivel}` : ""))));
-    const cols = [
-      { titulo: "Nível", campo: "_ordem", valor: (f) => -d.itens.indexOf(f), html: (f) => `<span class="pill ${f.nivel}">${NIVEL[f.nivel]}</span>` },
-      { titulo: "Loja", campo: "nome", html: (f) => `<strong>${esc(f.nome)}</strong><div class="sec-txt">${esc(f.cidade)}/${esc(f.uf)}${f.gestor ? " · " + esc(f.gestor) : ""}</div>` },
-      { titulo: "O que está acontecendo", campo: "motivos", ordem: false, html: (f) => `<ul class="motivos">${f.motivos.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` },
-      { titulo: "Operação", campo: "status_texto", html: (f) => `<span class="pill neutro semponto">${esc(f.status_texto)}</span>` },
-      { titulo: "Fat. 7 dias", campo: "fat_7d", num: true, html: (f) => brl(f.fat_7d) },
-    ];
-    blocoTabela(el, "fila", () => tabela("fila", cols, itens, { busca: (f) => `${f.nome} ${f.cidade} ${f.uf} ${f.gestor || ""}`, ordem: "_ordem", vazioTxt: "Nenhuma loja neste nível. Bom sinal." }));
+    const base = gestor ? d.itens.filter((f) => (f.gestor || "Sem gestor") === gestor) : d.itens;
+    const grupos = { fazer: base.filter((f) => f.nivel !== "ok" && !f.atendimento), andamento: base.filter((f) => f.nivel !== "ok" && f.atendimento), ok: base.filter((f) => f.nivel === "ok") };
+    const gestores = [...new Set(d.itens.map((f) => f.gestor || "Sem gestor"))].sort();
+    const ir = (mud) => {
+      const p = { aba, nivel, gestor, ...mud };
+      const s = new URLSearchParams(Object.entries(p).filter(([k, v]) => v && !(k === "aba" && v === "fazer")));
+      location.hash = "#/fila" + (String(s) ? "?" + s : "");
+    };
+    const ABAS = [["fazer", "A fazer"], ["andamento", "Em andamento"], ["ok", "Tudo certo"]];
+    el.innerHTML = `<div class="cabeca"><div><h1>Fila de trabalho</h1><p class="sub">As lojas que precisam de alguém, da mais urgente para a menos, com o motivo e o que fazer. Assuma uma loja para a equipe saber que ela está com você.</p></div></div>
+      <div class="abas" role="tablist">${ABAS.map(([k, t]) => `<button role="tab" aria-selected="${k === aba}" class="${k === aba ? "ativo" : ""}" data-aba="${k}">${t} <span class="contador ${k === "fazer" && grupos.fazer.length ? "critico" : ""}">${grupos[k].length}</span></button>`).join("")}</div>
+      <div class="filtros barra-filtros">
+        ${aba !== "ok" ? [["", "Todas"], ["critico", "Só críticas"], ["atencao", "Só em atenção"]].map(([k, t]) => `<button class="sec ${k === nivel ? "ativo" : ""}" data-nivel="${k}">${t}</button>`).join("") : ""}
+        ${ehAdmin() ? `<select id="f-gestor" aria-label="Gestor"><option value="">Todos os gestores</option>${gestores.map((g) => `<option ${g === gestor ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>` : ""}
+        <input type="search" id="f-fila" placeholder="Buscar loja ou cidade" aria-label="Buscar loja ou cidade" value="${esc(TELAS.fila._busca || "")}">
+      </div><div id="fila"></div>`;
+    $$("[data-aba]", el).forEach((b) => b.addEventListener("click", () => ir({ aba: b.dataset.aba, nivel: b.dataset.aba === "ok" ? "" : nivel })));
+    $$("[data-nivel]", el).forEach((b) => b.addEventListener("click", () => ir({ nivel: b.dataset.nivel })));
+    $("#f-gestor", el)?.addEventListener("change", (e) => ir({ gestor: e.target.value }));
+    const caixa = $("#fila", el);
+    const desenhar = () => {
+      const f = (TELAS.fila._busca || "").trim().toLowerCase();
+      let ls = grupos[aba].filter((x) => (!nivel || aba === "ok" || x.nivel === nivel) && (!f || `${x.nome} ${x.cidade} ${x.gestor || ""}`.toLowerCase().includes(f)));
+      if (!ls.length) {
+        const msg = { fazer: ["Nada a fazer por aqui", grupos.andamento.length ? "As lojas com pendência já estão em atendimento." : "Nenhuma loja com pendência. Bom sinal."], andamento: ["Nenhuma loja em atendimento", "Quando alguém clicar em Assumir numa loja, ela aparece aqui."], ok: ["Nenhuma loja encontrada", ""] }[aba];
+        caixa.innerHTML = `<div class="cartao">${vazio(f || nivel ? "Nenhuma loja com esse filtro" : msg[0], f || nivel ? "" : msg[1])}</div>`;
+        return;
+      }
+      if (aba === "ok") {
+        caixa.innerHTML = `<div class="cartao">${tabela("fila-ok", [
+          { titulo: "Loja", campo: "nome", html: (x) => `${linkLoja(x.loja_id, x.nome)}<div class="sec-txt">${subLoja(x)}</div>` },
+          { titulo: "Agora", campo: "status_texto", html: (x) => `<span class="pill neutro semponto">${esc(x.status_texto)}</span>` },
+          { titulo: "Vendas em 7 dias", campo: "fat_7d", num: true, html: (x) => brl(x.fat_7d) },
+          { titulo: "Média semanal", campo: "media_semanal", num: true, html: (x) => brl(x.media_semanal) },
+        ], ls, { ordem: "fat_7d" })}<p class="nota">Loja fechada fora do horário dela não é problema, por isso aparece aqui.</p></div>`;
+        ligarTabela(caixa, "fila-ok", desenhar);
+        return;
+      }
+      caixa.innerHTML = `<div class="lista-cartoes">${ls.map(cartaoLoja).join("")}</div>`;
+      ligarAcompanhamento(caixa, ls);
+    };
+    desenhar();
+    $("#f-fila", el).addEventListener("input", (e) => { TELAS.fila._busca = e.target.value; desenhar(); });
   },
 
   async loja(el, id) {
-    if (!id) { location.hash = "#/fila"; return; }
+    if (!id) { location.hash = "#/dashboard"; return; }
     const l = await api(`/api/lojas/${id}?dias=${estado.dias}`);
-    definirMigalha(["Lojas", l.nome]);
-    const editavel = podeEditar() && l.status_conexao === "conectada";
-    const whats = (l.whatsapp || "").replace(/\D/g, "");
-    el.innerHTML = `<div class="cabeca loja-cabeca"><div><a href="javascript:history.back()" class="nota" style="display:inline-flex;gap:4px;align-items:center">${ico("voltar")} Voltar</a>
-        <h1>${esc(l.nome)}</h1><div class="meta"><span class="pill ${l.semaforo.nivel}">${NIVEL[l.semaforo.nivel]}</span><span class="pill neutro semponto">${esc(l.status_texto)}</span><span class="pill neutro semponto">${esc(l.segmento)}</span><span class="pill neutro semponto">${esc(l.cidade)}/${esc(l.uf)}</span></div></div>
-      <div class="filtros"><a href="#/cardapio/${l.id}"><button>${ico("cardapio")} Cardápio</button></a>
-        ${editavel ? `<button class="sec" id="btn-sync">${ico("sync")} Sincronizar</button>` : ""}
-        ${whats ? `<a href="https://wa.me/${esc(whats)}" target="_blank" rel="noopener"><button class="sec">${ico("whats")} Falar com o responsável</button></a>` : ""}</div></div>
-      <div class="alerta ${l.semaforo.nivel}"><strong>${l.semaforo.nivel === "ok" ? "Tudo certo com esta loja" : "Por que esta loja está em " + NIVEL[l.semaforo.nivel].toLowerCase()}</strong>
-        ${l.semaforo.motivos.length ? `<ul class="motivos">${l.semaforo.motivos.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : '<span class="nota">Sem quedas fora do normal, cancelamento e nota dentro do esperado.</span>'}</div>
+    l.loja_id = l.id; l.nivel = l.semaforo.nivel;
+    definirMigalha([nomeCarteira(), l.nome], "#/dashboard");
+    const conectada = l.status_conexao === "conectada";
+    const editavel = podeEditar() && conectada;
+    const ok = l.nivel === "ok";
+    el.innerHTML = `<div data-cartao="${l.id}">
+      <div class="cabeca loja-cabeca"><div>
+        <h1>${esc(l.nome)}</h1><div class="meta"><span class="pill ${l.nivel}">${NIVEL[l.nivel]}</span><span class="pill neutro semponto">${esc(l.status_texto)}</span><span class="sec-txt">${esc(l.segmento)} · ${esc(l.cidade)}/${esc(l.uf)}${l.gestor && estado.usuario.papel !== "gestor" ? " · gestor: " + esc(l.gestor) : ""}</span></div></div>
+        <div class="filtros"><a class="botao sec" href="#/cardapio/${l.id}">${ico("cardapio")} Cardápio</a>
+        ${editavel ? `<button class="sec" id="btn-sync" title="Busca agora no iFood o cardápio e a situação desta loja">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
+      <div class="alerta ${l.nivel}"><strong>${ok ? "Tudo certo com esta loja" : l.passos.length > 1 ? `Esta loja precisa de atenção por ${l.passos.length} motivos` : "Por que esta loja precisa de atenção"}</strong>
+        ${ok ? '<span class="sec-txt">Vendas dentro do normal dela, cancelamento e nota no esperado, sem problema de operação.</span>' : passosHtml(l.passos)}
+        ${atendimentoHtml(l)}${acoesLoja(l, { abrir: false })}</div>
+      ${!conectada ? `<div class="alerta atencao mt"><strong>Esta loja ainda não autorizou a Locus no iFood</strong><span>Sem a autorização não dá para ver nem editar o cardápio dela. <a href="#/onboarding">Gerar o código e enviar ao responsável</a>.</span></div>` : ""}
+      </div>
       <div class="mt">${kpis(l.resumo)}</div>
-      <div class="grade g2 mt" style="grid-template-columns:minmax(0,2fr) minmax(280px,1fr)">
-        <div class="cartao"><div class="topo-cartao"><h2>Faturamento diário · 90 dias</h2></div>${grafico(l.serie)}</div>
+      <div class="grade g-loja mt">
+        <div class="cartao">${tituloGrafico(estado.dias)}${grafico(l.serie, estado.dias)}
+          <p class="nota">Últimos 7 dias: <b>${brl(l.fat_7d)}</b>. Média semanal das 12 semanas anteriores: <b>${brl(l.media_semanal)}</b>. ${dica("A loja só é marcada como queda quando vende bem menos que o normal DELA: pelo menos 8% abaixo da própria média e fora da oscilação de sempre. Assim uma loja que varia muito não vive em alerta.")}</p></div>
         <div class="cartao"><h2>Dados da loja</h2><dl class="dl">
-          <dt>Gestor</dt><dd>${esc(l.gestor || "–")}</dd><dt>Responsável</dt><dd>${esc(l.responsavel || "–")}</dd>
-          <dt>WhatsApp</dt><dd>${esc(l.whatsapp || "–")}</dd><dt>Horário</dt><dd>${esc(l.horario.abre)} às ${esc(l.horario.fecha)}</dd>
-          <dt>Conexão iFood</dt><dd>${esc({ pendente: "Pendente", convidada: "Convidada", conectada: "Conectada" }[l.status_conexao] || l.status_conexao)}</dd>
-          <dt>Merchant ID</dt><dd class="sec-txt">${esc(l.merchant_id)}</dd><dt>Última sincronização</dt><dd>${dataHora(l.sincronizada_em)}</dd></dl></div>
-      </div>`;
+          <dt>Responsável</dt><dd>${esc(l.responsavel || "–")}</dd>
+          <dt>WhatsApp</dt><dd>${esc(l.whatsapp || "–")}</dd>
+          <dt>Horário</dt><dd>${esc(l.horario.abre)} às ${esc(l.horario.fecha)}</dd>
+          <dt>Gestor</dt><dd id="dd-gestor">${esc(l.gestor || "Sem gestor")}${ehAdmin() ? ' <button class="link" id="trocar-gestor">Trocar</button>' : ""}</dd>
+          <dt>iFood</dt><dd>${esc(CONEXAO[l.status_conexao] || l.status_conexao)}</dd>
+          <dt>Atualizada em</dt><dd>${l.sincronizada_em ? dataHora(l.sincronizada_em) : "Ainda não sincronizada"}</dd>
+          <dt>Código iFood ${dica("Identificador da loja no iFood (merchant ID). Útil ao abrir chamado no suporte.")}</dt><dd class="sec-txt quebra">${esc(l.merchant_id)}</dd></dl></div>
+      </div>
+      <div class="cartao mt"><div class="topo-cartao"><h2>Histórico da loja</h2><span class="nota">O que a equipe anotou e o que mudou no cardápio e na operação</span></div><div id="historico"><div class="esqueleto" style="height:80px"></div></div></div>`;
     ligarGraficos(el);
+    ligarAcompanhamento(el, [l]);
     $("#btn-sync", el)?.addEventListener("click", async (e) => {
-      e.target.disabled = true;
-      try { const r = await api(`/api/lojas/${l.id}/sync`, { method: "POST" }); toast(`Sincronizado: ${r.avisos_gerados} avisos novos`); atualizarContadores(); render(); }
-      catch (err) { toast(err.message, true); e.target.disabled = false; }
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { const r = await api(`/api/lojas/${l.id}/sync`, { method: "POST" }); toast(r.avisos_gerados ? `Atualizado. ${plural(r.avisos_gerados, "mudança nova encontrada", "mudanças novas encontradas")}.` : "Atualizado. Nenhuma mudança nova no iFood."); atualizarContadores(); render({ manter: true }); }
+      catch (err) { toast(err.message, true); b.disabled = false; }
     });
+    $("#trocar-gestor", el)?.addEventListener("click", async () => {
+      const us = (await api("/api/usuarios")).filter((x) => x.papel === "gestor" && x.ativo);
+      modal(`<h2>Trocar o gestor · ${esc(l.nome)}</h2><label>Gestor responsável<select id="novo-gestor"><option value="">Sem gestor</option>${us.map((g) => `<option value="${g.id}" ${g.id === l.gestor_id ? "selected" : ""}>${esc(g.nome)} · ${g.lojas} lojas</option>`).join("")}</select></label>
+        <p class="nota">A loja sai da carteira atual e passa a aparecer só para o novo gestor.</p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="salvar-gestor">Salvar</button></div>`);
+      $("#salvar-gestor").addEventListener("click", async () => {
+        try { await api(`/api/lojas/${l.id}/gestor`, { method: "PATCH", body: { gestor_id: Number($("#novo-gestor").value) || null } }); fecharModal(); toast("Gestor atualizado."); estado.lojas = null; render({ manter: true }); }
+        catch (e) { toast(e.message, true); }
+      });
+    });
+    api(`/api/lojas/${l.id}/historico`, { semCache: true }).then((h) => {
+      const caixa = $("#historico", el);
+      if (!caixa) return;
+      const ROT = { assumiu: "assumiu a loja", nota: "anotou", concluiu: "concluiu o atendimento" };
+      caixa.innerHTML = h.length ? `<ul class="linha-tempo">${h.map((e) => {
+        if (e.classe === "equipe") return `<li class="equipe"><div><b>${esc(e.por)}</b> ${ROT[e.tipo] || e.tipo}${e.texto ? `<div class="nota-equipe">“${esc(e.texto)}”</div>` : ""}</div><time title="${dataHora(e.em)}">${haQuanto(e.em)}</time></li>`;
+        const t = textoAviso(e);
+        return `<li><div>${esc(t.titulo)}${t.detalhe ? `<div class="sec-txt">${esc(t.detalhe)}</div>` : ""}<div style="margin-top:4px">${origemAviso(e)}</div></div><time title="${dataHora(e.em)}">${haQuanto(e.em)}</time></li>`;
+      }).join("")}</ul>` : vazio("Nada registrado ainda", podeEditar() ? "Use Anotar para registrar o que foi combinado com a loja." : "");
+    }).catch(() => { const c = $("#historico", el); if (c) c.innerHTML = vazio("Não foi possível carregar o histórico"); });
   },
 
   async cardapio(el, lojaId) {
     const lojas = await carregarLojas();
     const conectadas = lojas.filter((l) => l.status_conexao === "conectada");
-    lojaId = lojaId || conectadas[0]?.id;
-    if (!lojaId) { el.innerHTML = `<h1>Cardápio</h1>${vazio("Nenhuma loja na sua carteira")}`; return; }
-    const opcoes = lojas.map((l) => `<option value="${l.id}" ${String(l.id) === String(lojaId) ? "selected" : ""}>${esc(l.nome)} (${esc(l.uf)})${l.status_conexao !== "conectada" ? " · não conectada" : ""}</option>`).join("");
+    const ultima = localStorage.getItem("lh_cardapio");
+    lojaId = lojaId || (lojas.some((l) => String(l.id) === ultima) ? ultima : conectadas[0]?.id);
+    if (!lojaId) { el.innerHTML = `<h1>Cardápio</h1><div class="cartao mt">${vazio("Nenhuma loja na sua carteira")}</div>`; return; }
+    localStorage.setItem("lh_cardapio", lojaId);
+    const op = (l) => `<option value="${l.id}" ${String(l.id) === String(lojaId) ? "selected" : ""}>${esc(l.nome)} · ${esc(l.cidade)}</option>`;
+    const fora = lojas.filter((l) => l.status_conexao !== "conectada");
+    const opcoes = `<optgroup label="Conectadas ao iFood">${conectadas.map(op).join("")}</optgroup>${fora.length ? `<optgroup label="Ainda não conectadas">${fora.map(op).join("")}</optgroup>` : ""}`;
     const [loja, cat] = await Promise.all([api(`/api/lojas/${lojaId}?dias=${estado.dias}`), api(`/api/lojas/${lojaId}/cardapio`)]);
-    definirMigalha(["Cardápio", loja.nome]);
-    const editavel = podeEditar() && loja.status_conexao === "conectada";
-    el.innerHTML = `<div class="cabeca"><div><h1>Cardápio</h1><p class="sub">${cat.total_itens} itens · ${cat.pausados} pausados · <a href="#/loja/${loja.id}">ver a loja</a> <span class="pill ${loja.semaforo.nivel}">${NIVEL[loja.semaforo.nivel]}</span></p></div>
-        <div class="filtros"><select id="sel-loja" aria-label="Escolher loja">${opcoes}</select><input type="search" id="filtro-item" placeholder="Buscar item" aria-label="Buscar item">${editavel ? `<button class="sec" id="btn-sync">${ico("sync")} Sincronizar</button>` : ""}</div></div>
-      ${loja.status_conexao !== "conectada" ? `<div class="alerta atencao" style="margin-bottom:14px"><strong>Loja ainda não autorizou a Locus no iFood</strong><span>Gere o código de vínculo em <a href="#/onboarding">Onboarding</a> e envie ao responsável.</span></div>` : ""}
-      ${editavel ? '<p class="nota" style="margin:-6px 0 12px">Mude o preço direto no campo, clique no nome para editar texto e use as caixas para pausar ou mudar preço em lote.</p>' : ""}
-      <div class="cartao" id="lista">${cat.categorias.map((c) => `<div class="cat"><h2>${esc(c.nome)} <span class="nota">${c.itens.length} itens</span></h2>${c.itens.map((i) => linhaItem(i, editavel)).join("")}</div>`).join("") || vazio("Cardápio vazio")}</div>
+    definirMigalha(["Cardápio", loja.nome], "#/cardapio");
+    const conectada = loja.status_conexao === "conectada";
+    const editavel = podeEditar() && conectada;
+    el.innerHTML = `<div class="cabeca"><div><h1>Cardápio</h1><p class="sub">${linkLoja(loja.id, loja.nome)} · ${cat.total_itens} itens${cat.pausados ? ` · ${cat.pausados} pausados` : ""}</p></div>
+        <div class="filtros"><select id="sel-loja" aria-label="Trocar de loja">${opcoes}</select>${editavel ? `<button class="sec" id="btn-sync" title="Busca agora o cardápio no iFood">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
+      ${!conectada ? `<div class="alerta atencao" style="margin-bottom:14px"><strong>Esta loja ainda não autorizou a Locus no iFood</strong><span>Por isso o cardápio não aparece. <a href="#/onboarding">Gerar o código e enviar ao responsável</a>.</span></div>` : ""}
+      ${cat.total_itens ? `<div class="filtros barra-filtros"><input type="search" id="filtro-item" placeholder="Buscar item" aria-label="Buscar item">
+        <button class="sec" id="so-pausados" aria-pressed="false">Só pausados${cat.pausados ? ` · ${cat.pausados}` : ""}</button>
+        ${editavel ? '<span class="nota">Mude o preço direto no campo. Clique no nome para editar o texto. Marque vários itens para pausar ou reajustar de uma vez.</span>' : podeEditar() ? "" : '<span class="nota">Seu acesso é de leitura: você vê o cardápio, sem alterar.</span>'}</div>` : ""}
+      <div class="cartao" id="lista">${cat.categorias.map((c) => `<div class="cat"><h2>${esc(c.nome)} <span class="nota">${c.itens.length} itens</span>${editavel ? `<button class="link" data-sel-cat>Selecionar todos</button>` : ""}</h2>${c.itens.map((i) => linhaItem(i, editavel)).join("")}</div>`).join("") || vazio(conectada ? "Cardápio vazio" : "Sem cardápio para mostrar", conectada ? "Clique em Atualizar do iFood para buscar os itens." : "")}<div id="sem-item" class="hidden">${vazio("Nenhum item com esse filtro")}</div></div>
       ${editavel ? `<div class="barra-lote hidden" id="lote"><strong id="lote-n"></strong>
         <button data-lote="UNAVAILABLE">Pausar</button><button class="sec" data-lote="AVAILABLE">Reativar</button>
-        <span style="margin-left:auto" class="nota">Novo preço:</span><input id="lote-preco" type="number" step="0.01" min="0.01" style="width:110px"><button class="sec" id="lote-aplicar-preco">Aplicar</button>
+        <span class="sep"></span><label class="nota" for="lote-pct">Reajustar preço em</label><input id="lote-pct" type="number" step="0.5" style="width:84px" placeholder="ex.: 5" aria-label="Percentual de reajuste"><span class="nota">%</span><button class="sec" id="lote-aplicar-preco">Aplicar</button>
         <button class="link" id="lote-limpar">Limpar seleção</button></div>` : ""}
-      <p class="nota">Toda edição é registrada antes do envio ao iFood. Se o iFood recusar, a tela volta ao valor anterior. Editar nome ou descrição preserva complementos e preços por canal.</p>`;
+      ${conectada ? '<p class="nota">Toda alteração é registrada com o seu nome antes de ir para o iFood. Se o iFood recusar, a tela volta ao valor anterior. Editar nome ou descrição preserva complementos e preços por canal.</p>' : ""}`;
     $("#sel-loja").addEventListener("change", (e) => (location.hash = `#/cardapio/${e.target.value}`));
-    $("#filtro-item").addEventListener("input", (e) => {
-      const f = e.target.value.trim().toLowerCase();
-      $$("[data-item]", el).forEach((li) => li.classList.toggle("hidden", !!f && !li.textContent.toLowerCase().includes(f)));
+    let soPausados = false;
+    const filtrar = () => {
+      const f = ($("#filtro-item")?.value || "").trim().toLowerCase();
+      $$("[data-item]", el).forEach((li) => li.classList.toggle("hidden", (!!f && !li.textContent.toLowerCase().includes(f)) || (soPausados && !li.classList.contains("pausado"))));
       $$(".cat", el).forEach((c) => c.classList.toggle("hidden", !$$("[data-item]:not(.hidden)", c).length));
-    });
+      $("#sem-item")?.classList.toggle("hidden", !!$$("[data-item]:not(.hidden)", el).length || !cat.total_itens);
+    };
+    $("#filtro-item")?.addEventListener("input", filtrar);
+    $("#so-pausados")?.addEventListener("click", (e) => { soPausados = !soPausados; e.currentTarget.classList.toggle("ativo", soPausados); e.currentTarget.setAttribute("aria-pressed", soPausados); filtrar(); });
     if (!editavel) return;
     $("#btn-sync").addEventListener("click", async (e) => {
-      e.currentTarget.disabled = true;
-      try { const r = await api(`/api/lojas/${lojaId}/sync`, { method: "POST" }); toast(`Sincronizado: ${r.avisos_gerados} avisos novos`); atualizarContadores(); render(); }
-      catch (err) { toast(err.message, true); }
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { const r = await api(`/api/lojas/${lojaId}/sync`, { method: "POST" }); toast(r.avisos_gerados ? `Atualizado. ${plural(r.avisos_gerados, "mudança nova encontrada", "mudanças novas encontradas")}.` : "Atualizado. Nenhuma mudança nova no iFood."); atualizarContadores(); render({ manter: true }); }
+      catch (err) { toast(err.message, true); b.disabled = false; }
     });
     ligarItens(el);
   },
@@ -338,51 +610,65 @@ const TELAS = {
     const filtro = query().get("f") || "";
     const params = filtro === "nao_lidos" ? "?so_nao_lidos=true" : filtro ? `?origem=${filtro}` : "";
     const d = await api("/api/avisos" + params, { semCache: true });
-    el.innerHTML = `<div class="cabeca"><div><h1>Central de avisos</h1><p class="sub">Toda mudança de cardápio e operação detectada nas lojas. O iFood não informa quem mudou pelo Portal do Parceiro: essas aparecem como Externo.</p></div></div>
-      <div class="cartao"><div class="topo-cartao"><div class="filtros">${[["", "Todos"], ["nao_lidos", `Não lidos · ${d.nao_lidos}`], ["LOCUS", "Feitos pela Locus"], ["EXTERNO", "Externos"]].map(([v, t]) => `<button class="sec ${v === filtro ? "ativo" : ""}" data-f="${v}">${t}</button>`).join("")}</div>
-      ${d.nao_lidos ? '<button class="link" id="ler-todos">Marcar todos como lidos</button>' : ""}</div>
-      ${d.itens.length ? d.itens.map((a) => `<div class="aviso ${a.lido ? "" : "nao-lido"}" data-id="${a.id}"><span class="bolinha"></span>
-        <div><div class="titulo">${esc(a.titulo)}</div><div class="sec-txt" style="font-size:13px">${esc(a.detalhe)}</div>
-        <div class="meta"><a href="#/loja/${a.loja_id}">${esc(a.loja)}</a><span>${dataHora(a.criado_em)}</span>${a.origem === "LOCUS" ? `<span class="pill locus semponto">Locus · ${esc(a.autor || "")}</span>` : '<span class="pill neutro semponto">Externo · autor desconhecido</span>'}</div></div>
-        <div>${a.lido ? "" : '<button class="sec" data-lido>Marcar lido</button>'}</div></div>`).join("") : vazio("Nada por aqui", filtro === "nao_lidos" ? "Você leu todos os avisos." : "")}</div>`;
+    estado.naoLidos = d.nao_lidos; menu();
+    let dia = "";
+    el.innerHTML = `<div class="cabeca"><div><h1>Avisos</h1><p class="sub">Tudo o que mudou no cardápio e na operação das lojas. Quando a mudança foi feita fora do painel (no Portal do Parceiro, por exemplo), o iFood não informa quem fez.</p></div></div>
+      <div class="filtros barra-filtros">${[["", "Todos"], ["nao_lidos", `Não lidos · ${d.nao_lidos}`], ["LOCUS", "Feitos pela Locus"], ["EXTERNO", "Feitos fora do painel"]].map(([v, t]) => `<button class="sec ${v === filtro ? "ativo" : ""}" data-f="${v}">${t}</button>`).join("")}
+      ${d.nao_lidos ? '<button class="link" id="ler-todos" style="margin-left:auto">Marcar todos como lidos</button>' : ""}</div>
+      <div class="cartao">${d.itens.length ? d.itens.map((a) => {
+        const t = textoAviso(a), r = rotuloDia(a.criado_em), cab = r !== dia ? `<h3 class="dia">${esc(r)}</h3>` : "";
+        dia = r;
+        return `${cab}<div class="aviso ${a.lido ? "" : "nao-lido"}" data-id="${a.id}"><span class="bolinha" title="${a.lido ? "" : "Não lido"}"></span>
+        <div><div class="titulo">${esc(t.titulo)}</div>${t.detalhe ? `<div class="sec-txt" style="font-size:13px">${esc(t.detalhe)}</div>` : ""}
+        <div class="meta"><a href="#/loja/${a.loja_id}">${esc(a.loja)}</a><span title="${dataHora(a.criado_em)}">${comoData(a.criado_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>${origemAviso(a)}${a.tipo !== "operacao" ? `<a href="#/cardapio/${a.loja_id}">Ver cardápio</a>` : ""}</div></div>
+        <div>${a.lido ? "" : '<button class="sec" data-lido>Marcar como lido</button>'}</div></div>`;
+      }).join("") + (d.itens.length >= 100 ? '<p class="nota">Mostrando os 100 mais recentes. O histórico completo de cada loja fica na página dela.</p>' : "")
+        : vazio(filtro === "nao_lidos" ? "Você está em dia" : "Nenhum aviso por aqui", filtro === "nao_lidos" ? "Não há mudanças novas desde a sua última leitura." : "As mudanças aparecem aqui depois de cada sincronização com o iFood.")}</div>`;
     $$("[data-f]", el).forEach((b) => b.addEventListener("click", () => (location.hash = "#/avisos" + (b.dataset.f ? `?f=${b.dataset.f}` : ""))));
     $$("[data-lido]", el).forEach((b) => b.addEventListener("click", async () => {
       const av = b.closest("[data-id]");
-      await api(`/api/avisos/${av.dataset.id}/lido`, { method: "POST" });
-      av.classList.remove("nao-lido");
-      b.remove();
-      atualizarContadores();
+      try {
+        await api(`/api/avisos/${av.dataset.id}/lido`, { method: "POST" });
+        av.classList.remove("nao-lido");
+        b.remove();
+        atualizarContadores();
+      } catch (e) { toast(e.message, true); }
     }));
-    $("#ler-todos", el)?.addEventListener("click", async () => { await api("/api/avisos/lidos", { method: "POST", body: {} }); atualizarContadores(); render(); });
+    $("#ler-todos", el)?.addEventListener("click", async () => {
+      try { const r = await api("/api/avisos/lidos", { method: "POST", body: {} }); toast(`${plural(r.marcados, "aviso marcado", "avisos marcados")} como lido.`); atualizarContadores(); render(); }
+      catch (e) { toast(e.message, true); }
+    });
   },
 
   async onboarding(el) {
     const d = await api("/api/onboarding", { semCache: true });
-    const rot = { pendente: "Pendente", convidada: "Convidada", conectada: "Conectada" };
     const cls = { pendente: "critico", convidada: "atencao", conectada: "ok" };
     const total = d.lojas.length || 1;
-    el.innerHTML = `<div class="cabeca"><div><h1>Onboarding</h1><p class="sub">Cada lojista precisa autorizar a Locus no Portal do Parceiro do iFood. Gere o código, envie pelo WhatsApp e a liberação leva até 10 minutos.</p></div></div>
-      <div class="grade g4">${Object.keys(rot).map((k) => `<div class="cartao kpi"><div class="rotulo"><span class="pill ${cls[k]}">${rot[k]}</span></div><div class="valor">${d.contagem[k]}</div><span class="var">${pct(d.contagem[k] / total, 0)} das lojas</span></div>`).join("")}</div>
+    const EXPL = { pendente: "Ainda sem convite. Gere o código e envie.", convidada: "Código enviado. Falta o lojista aprovar.", conectada: "Já dá para ver e editar o cardápio." };
+    el.innerHTML = `<div class="cabeca"><div><h1>Conexão com o iFood</h1><p class="sub">Para a Locus ver e editar o cardápio, cada lojista precisa autorizar no Portal do Parceiro. São três passos: você gera o código, envia pelo WhatsApp e o lojista aprova. A liberação leva até 10 minutos.</p></div></div>
+      <div class="grade g3">${Object.keys(CONEXAO).map((k) => `<div class="cartao kpi"><div class="rotulo"><span class="pill ${cls[k]}">${CONEXAO[k]}</span></div><div class="valor">${d.contagem[k]}</div><span class="var">${pct(d.contagem[k] / total, 0)} das lojas</span><div class="sec-txt">${EXPL[k]}</div></div>`).join("")}</div>
       <div class="cartao mt"><div class="topo-cartao"><h2>Lojas</h2><div class="filtros">${busca("onb", "Filtrar lojas")}</div></div><div id="onb"></div></div>`;
     const cols = [
-      { titulo: "Loja", campo: "nome", html: (l) => `<strong>${esc(l.nome)}</strong><div class="sec-txt">${esc(l.uf)}${l.gestor ? " · " + esc(l.gestor) : ""}</div>` },
+      { titulo: "Loja", campo: "nome", html: (l) => `${linkLoja(l.id, l.nome)}<div class="sec-txt">${subLoja(l)}</div>` },
       { titulo: "Responsável", campo: "responsavel", html: (l) => `${esc(l.responsavel)}<div class="sec-txt">${esc(l.whatsapp)}</div>` },
-      { titulo: "Status", campo: "status_conexao", valor: (l) => ({ pendente: 2, convidada: 1, conectada: 0 }[l.status_conexao]), html: (l) => `<span class="pill ${cls[l.status_conexao]}">${rot[l.status_conexao]}</span>` },
-      { titulo: "Código", campo: "codigo_vinculo", html: (l) => `${esc(l.codigo_vinculo || "–")}<div class="sec-txt">${l.codigo_gerado_em ? dataHora(l.codigo_gerado_em) : ""}</div>` },
-      { titulo: "", campo: "acao", ordem: false, html: (l) => (podeEditar() && l.status_conexao !== "conectada" ? `<button class="sec" data-codigo="${l.id}">${l.codigo_vinculo ? "Novo código" : "Gerar código"}</button>` : "") },
+      { titulo: "Situação", campo: "status_conexao", valor: (l) => ({ pendente: 2, convidada: 1, conectada: 0 }[l.status_conexao]), html: (l) => `<span class="pill ${cls[l.status_conexao]}">${CONEXAO[l.status_conexao]}</span>` },
+      { titulo: "Código", campo: "codigo_vinculo", html: (l) => (l.codigo_vinculo ? `${esc(l.codigo_vinculo)}<div class="sec-txt">gerado ${haQuanto(l.codigo_gerado_em)}</div>` : '<span class="sec-txt">–</span>') },
+      { titulo: "", campo: "acao", ordem: false, html: (l) => (podeEditar() && l.status_conexao !== "conectada" ? `<button class="${l.codigo_vinculo ? "sec" : ""}" data-codigo="${l.id}">${l.codigo_vinculo ? "Enviar de novo" : "Gerar código"}</button>` : "") },
     ];
     const ligar = () => $$("[data-codigo]", el).forEach((b) => b.addEventListener("click", async (e) => {
       e.stopPropagation();
+      b.disabled = true;
       try {
         const r = await api(`/api/onboarding/${b.dataset.codigo}/codigo`, { method: "POST" });
-        modal(`<h2>Código ${esc(r.codigo)}</h2><p class="nota">Mensagem pronta para o WhatsApp do responsável. Revise antes de enviar.</p><textarea id="msg">${esc(r.mensagem)}</textarea>
-          <div class="acoes"><button class="sec" data-fechar>Fechar</button><button class="sec" id="copiar">Copiar</button>${r.whatsapp ? `<a href="https://wa.me/${esc(r.whatsapp)}?text=${encodeURIComponent(r.mensagem)}" target="_blank" rel="noopener"><button>${ico("whats")} Abrir WhatsApp</button></a>` : ""}</div>`,
-          () => render());
-        $("#copiar").addEventListener("click", () => { navigator.clipboard.writeText($("#msg").value); toast("Mensagem copiada"); });
-      } catch (err) { toast(err.message, true); }
+        modal(`<h2>Código ${esc(r.codigo)}</h2><p class="nota">Mensagem pronta para o responsável. Você pode ajustar o texto antes de enviar.</p><textarea id="msg">${esc(r.mensagem)}</textarea>
+          <div class="acoes"><button class="sec" data-fechar>Fechar</button><button class="sec" id="copiar">Copiar</button>${r.whatsapp ? `<button id="abrir-whats">${ico("whats")} Abrir WhatsApp</button>` : ""}</div>`,
+          () => render({ manter: true }));
+        $("#copiar").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#msg").value); toast("Mensagem copiada."); } catch { $("#msg").select(); toast("Selecione o texto e copie manualmente.", true); } });
+        $("#abrir-whats")?.addEventListener("click", () => window.open(`https://wa.me/${(r.whatsapp.length <= 11 ? "55" : "") + r.whatsapp}?text=${encodeURIComponent($("#msg").value)}`, "_blank", "noopener"));
+      } catch (err) { toast(err.message, true); b.disabled = false; }
     }));
     const caixa = $("#onb", el);
-    const desenhar = () => { caixa.innerHTML = tabela("onb", cols, d.lojas.map((l) => ({ ...l, loja_id: l.id })), { busca: (l) => `${l.nome} ${l.uf} ${l.gestor || ""} ${l.responsavel}`, ordem: "status_conexao" }); ligarTabela(caixa, "onb", desenhar); ligar(); };
+    const desenhar = () => { caixa.innerHTML = tabela("onb", cols, d.lojas, { chave: "id", busca: (l) => `${l.nome} ${l.uf} ${l.gestor || ""} ${l.responsavel}`, ordem: "status_conexao", vazioTxt: "Nenhuma loja encontrada." }); ligarTabela(caixa, "onb", desenhar); ligar(); };
     desenhar();
     ligarBusca(el, "onb", desenhar);
   },
@@ -394,14 +680,14 @@ const TELAS = {
     const gestores = [...new Set(d.lojas.map((l) => l.gestor).filter(Boolean))].sort();
     const segmentos = [...new Set(d.lojas.map((l) => l.segmento).filter(Boolean))].sort();
     const ufs = [...new Set(d.lojas.map((l) => l.uf))].sort();
-    el.innerHTML = `<div class="cabeca"><div><h1>Mapa das lojas</h1><p class="sub">Cada ponto é uma loja: a cor é o semáforo e o tamanho é o faturamento dos últimos ${d.dias} dias. Clique num ponto ou na lista para ver os números.</p></div>
-        <div class="estados">${ufs.map((u) => `<button class="sec" data-uf="${u}">${u} · ${d.lojas.filter((l) => l.uf === u).length}</button>`).join("")}<button class="sec" data-uf="">Ver tudo</button></div></div>
-      <div class="cartao" style="margin-bottom:14px"><div class="filtros">
-        ${["critico", "atencao", "ok"].map((n) => `<button class="sec ativo" data-fnivel="${n}"><span class="ponto-nivel ${n}" style="display:inline-block"></span> ${NIVEL[n]}</button>`).join("")}
-        <select id="f-gestor" aria-label="Gestor"><option value="">Todos os gestores</option>${gestores.map((g) => `<option>${esc(g)}</option>`).join("")}</select>
-        <select id="f-seg" aria-label="Segmento"><option value="">Todos os segmentos</option>${segmentos.map((g) => `<option>${esc(g)}</option>`).join("")}</select>
+    el.innerHTML = `<div class="cabeca"><div><h1>Mapa das lojas</h1><p class="sub">Cada ponto é uma loja: a cor mostra a situação e o tamanho, o faturamento dos últimos ${d.dias} dias. Clique num ponto ou na lista para ver os números.</p></div>
+        <div class="estados">${ufs.length > 1 ? ufs.map((u) => `<button class="sec" data-uf="${u}">${u} · ${d.lojas.filter((l) => l.uf === u).length}</button>`).join("") + '<button class="sec" data-uf="">Ver tudo</button>' : ""}</div></div>
+      <div class="filtros barra-filtros">
+        ${["critico", "atencao", "ok"].map((n) => `<button class="sec ativo" data-fnivel="${n}" aria-pressed="true"><span class="ponto-nivel ${n}" style="display:inline-block"></span> ${NIVEL[n]}</button>`).join("")}
+        ${ehAdmin() ? `<select id="f-gestor" aria-label="Gestor"><option value="">Todos os gestores</option>${gestores.map((g) => `<option>${esc(g)}</option>`).join("")}</select>` : ""}
+        <select id="f-seg" aria-label="Tipo de loja"><option value="">Todos os tipos de loja</option>${segmentos.map((g) => `<option>${esc(g)}</option>`).join("")}</select>
         <select id="f-metrica" aria-label="Tamanho do ponto"><option value="faturamento">Tamanho: faturamento</option><option value="pedidos">Tamanho: pedidos</option><option value="igual">Tamanho: igual</option></select>
-        <span class="nota" id="contagem-mapa" style="margin-left:auto"></span></div></div>
+        <span class="nota" id="contagem-mapa" style="margin-left:auto"></span></div>
       <div class="grade g-mapa"><div class="cartao" style="padding:8px"><div id="mapa-leaflet"></div></div>
         <div class="cartao" style="padding:10px"><input type="search" id="f-busca-mapa" placeholder="Buscar no mapa" aria-label="Buscar loja no mapa" style="margin-bottom:6px"><div class="lista-mapa" id="lista-mapa"></div></div></div>`;
 
@@ -414,11 +700,11 @@ const TELAS = {
     const maxFat = Math.max(...d.lojas.map((l) => l.faturamento), 1);
     const maxPed = Math.max(...d.lojas.map((l) => l.pedidos), 1);
     const raio = (l) => (metrica === "igual" ? 7 : 5 + 15 * Math.sqrt((metrica === "pedidos" ? l.pedidos / maxPed : l.faturamento / maxFat) || 0));
-    const popup = (l) => `<h3>${esc(l.nome)}</h3><div class="nota">${esc(l.segmento)} · ${esc(l.cidade)}/${esc(l.uf)}${l.gestor ? " · " + esc(l.gestor) : ""}</div>
+    const popup = (l) => `<h3>${esc(l.nome)}</h3><div class="nota">${esc(l.segmento)} · ${esc(l.cidade)}/${esc(l.uf)}${l.gestor && ehAdmin() ? " · " + esc(l.gestor) : ""}</div>
       <div style="margin-top:8px"><span class="pill ${l.nivel}">${NIVEL[l.nivel]}</span> <span class="pill neutro semponto">${esc(l.status_texto)}</span></div>
       <div class="nota" style="margin-top:6px;color:#d6d9e2">${esc(l.motivo)}</div>
-      <div class="numeros"><div><span class="nota">Faturamento ${d.dias}d</span><b>${brl(l.faturamento)}</b>${variacao(l.variacao, { sufixo: "" })}</div><div><span class="nota">Pedidos</span><b>${int(l.pedidos)}</b></div>
-        <div><span class="nota">Ticket</span><b>${brl(l.ticket)}</b></div><div><span class="nota">Nota 7d · Cancel.</span><b>${l.nota_7d ? l.nota_7d.toLocaleString("pt-BR") + " ★" : "–"} · ${pct(l.cancelamento_7d)}</b></div></div>
+      <div class="numeros"><div><span class="nota">Faturamento em ${d.dias} dias</span><b>${brl(l.faturamento)}</b>${variacao(l.variacao)}</div><div><span class="nota">Pedidos</span><b>${int(l.pedidos)}</b></div>
+        <div><span class="nota">Ticket médio</span><b>${brl(l.ticket)}</b></div><div><span class="nota">Nota · cancelamento (7 dias)</span><b>${l.nota_7d ? l.nota_7d.toLocaleString("pt-BR") + " ★" : "–"} · ${pct(l.cancelamento_7d)}</b></div></div>
       <div class="acoes-pop"><a href="#/loja/${l.loja_id}">Abrir loja →</a><a href="#/cardapio/${l.loja_id}">Cardápio</a></div>`;
     const marcadores = new Map();
     d.lojas.forEach((l) => {
@@ -445,9 +731,12 @@ const TELAS = {
       vs.filter((l) => l.nivel !== "ok").forEach((l) => marcadores.get(l.loja_id).m.bringToFront());
       vs.filter((l) => l.nivel === "critico").forEach((l) => marcadores.get(l.loja_id).m.bringToFront());
       $("#contagem-mapa", el).textContent = `${vs.length} de ${d.lojas.length} lojas · ${brl(vs.reduce((s, l) => s + l.faturamento, 0))}`;
-      $("#lista-mapa", el).innerHTML = vs.sort((a, b) => ordem[a.nivel] - ordem[b.nivel] || b.faturamento - a.faturamento).map((l) => `<div class="linha ${l.loja_id === selecionada ? "sel" : ""}" data-id="${l.loja_id}">
+      $("#lista-mapa", el).innerHTML = vs.sort((a, b) => ordem[a.nivel] - ordem[b.nivel] || b.faturamento - a.faturamento).map((l) => `<div class="linha ${l.loja_id === selecionada ? "sel" : ""}" data-id="${l.loja_id}" tabindex="0" role="button">
         <span class="ponto-nivel ${l.nivel}"></span><div><strong>${esc(l.nome)}</strong><div class="sec-txt">${esc(l.cidade)}/${esc(l.uf)} · ${esc(l.motivo)}</div></div><div class="num">${brlCurto(l.faturamento)}</div></div>`).join("") || vazio("Nenhuma loja com esses filtros");
-      $$("#lista-mapa .linha", el).forEach((li) => li.addEventListener("click", () => marcar(Number(li.dataset.id), true)));
+      $$("#lista-mapa .linha", el).forEach((li) => {
+        li.addEventListener("click", () => marcar(Number(li.dataset.id), true));
+        li.addEventListener("keydown", (e) => { if (e.key === "Enter") marcar(Number(li.dataset.id), true); });
+      });
       if (ajustar && vs.length) mapa.fitBounds(L.latLngBounds(vs.map((l) => [l.lat, l.lon])).pad(0.15), { maxZoom: 13 });
     }
     function marcar(id, voar) {
@@ -462,9 +751,10 @@ const TELAS = {
       const n = b.dataset.fnivel;
       fNivel.has(n) ? fNivel.delete(n) : fNivel.add(n);
       b.classList.toggle("ativo", fNivel.has(n));
+      b.setAttribute("aria-pressed", fNivel.has(n));
       atualizar();
     }));
-    $("#f-gestor", el).addEventListener("change", (e) => { fGestor = e.target.value; atualizar(true); });
+    $("#f-gestor", el)?.addEventListener("change", (e) => { fGestor = e.target.value; atualizar(true); });
     $("#f-seg", el).addEventListener("change", (e) => { fSeg = e.target.value; atualizar(true); });
     $("#f-metrica", el).addEventListener("change", (e) => { metrica = e.target.value; atualizar(); });
     $("#f-busca-mapa", el).addEventListener("input", () => atualizar());
@@ -483,29 +773,62 @@ const TELAS = {
   async usuarios(el) {
     const us = await api("/api/usuarios", { semCache: true });
     const gestores = us.filter((u) => u.papel === "gestor");
-    el.innerHTML = `<div class="cabeca"><div><h1>Usuários</h1><p class="sub">Admin vê a empresa toda. Gestor vê só a própria carteira. Leitura vê a carteira do gestor vinculado, sem editar.</p></div><button id="novo">Novo usuário</button></div>
-      <div class="cartao"><div class="tabela"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Carteira</th><th class="num">Lojas</th><th>Ativo</th></tr></thead><tbody>
-      ${us.map((u) => `<tr><td><div style="display:flex;gap:10px;align-items:center"><span class="avatar" style="width:28px;height:28px;font-size:11px">${esc(iniciais(u.nome))}</span><strong>${esc(u.nome)}</strong></div></td><td>${esc(u.email)}</td><td><span class="pill ${u.papel === "admin" ? "locus" : "neutro"} semponto">${esc(u.papel)}</span></td><td>${esc(u.carteira_de_id ? us.find((g) => g.id === u.carteira_de_id)?.nome : "–")}</td><td class="num">${u.papel === "gestor" ? u.lojas : ""}</td>
-        <td>${u.id === estado.usuario.id ? '<span class="nota">você</span>' : `<input type="checkbox" data-ativo="${u.id}" ${u.ativo ? "checked" : ""} style="width:auto" aria-label="Usuário ativo">`}</td></tr>`).join("")}
+    const camposPapel = (u = {}) => `<label>O que esta pessoa pode fazer<select name="papel">
+        <option value="gestor" ${u.papel === "gestor" ? "selected" : ""}>Gestor de carteira: vê e edita só as lojas dele</option>
+        <option value="leitura" ${u.papel === "leitura" ? "selected" : ""}>Leitura: acompanha a carteira de um gestor, sem editar</option>
+        <option value="admin" ${u.papel === "admin" ? "selected" : ""}>Administrador: vê e edita a empresa toda</option></select></label>
+      <label data-so-leitura>Carteira que ela acompanha<select name="carteira_de_id"><option value="">Escolha um gestor</option>${gestores.map((g) => `<option value="${g.id}" ${g.id === u.carteira_de_id ? "selected" : ""}>${esc(g.nome)}</option>`).join("")}</select></label>`;
+    const ligarPapel = (form) => {
+      const alternar = () => $("[data-so-leitura]", form).classList.toggle("hidden", form.papel.value !== "leitura");
+      form.papel.addEventListener("change", alternar); alternar();
+    };
+    el.innerHTML = `<div class="cabeca"><div><h1>Equipe</h1><p class="sub">Quem entra no Locus Hub e o que cada pessoa enxerga.</p></div><button id="novo">Adicionar pessoa</button></div>
+      <div class="cartao"><div class="tabela"><table class="empilha"><thead><tr><th>Nome</th><th>Acesso</th><th>Carteira</th><th class="num">Lojas</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${us.map((u) => `<tr class="${u.ativo ? "" : "inativo"}"><td data-rot="Nome"><div style="display:flex;gap:10px;align-items:center"><span class="avatar" style="width:28px;height:28px;font-size:11px">${esc(iniciais(u.nome))}</span><div><strong>${esc(u.nome)}</strong>${u.id === estado.usuario.id ? ' <span class="nota">(você)</span>' : ""}<div class="sec-txt">${esc(u.email)}</div></div></div></td>
+        <td data-rot="Acesso"><span class="pill ${u.papel === "admin" ? "locus" : "neutro"} semponto">${esc(PAPEL[u.papel] || u.papel)}</span></td><td data-rot="Carteira">${u.papel === "admin" ? "Empresa toda" : u.papel === "gestor" ? "A própria" : esc(us.find((g) => g.id === u.carteira_de_id)?.nome || "Nenhuma (não vê lojas)")}</td><td class="num" data-rot="Lojas">${u.papel === "gestor" ? u.lojas : "–"}</td>
+        <td data-rot="Situação">${u.ativo ? '<span class="pill ok">Ativo</span>' : '<span class="pill neutro">Desativado</span>'}</td>
+        <td><button class="sec" data-editar-usuario="${u.id}">Editar</button></td></tr>`).join("")}
       </tbody></table></div></div>`;
-    $$("[data-ativo]", el).forEach((c) => c.addEventListener("change", async () => {
-      try { await api(`/api/usuarios/${c.dataset.ativo}`, { method: "PATCH", body: { ativo: c.checked } }); toast(c.checked ? "Usuário reativado" : "Usuário desativado"); }
-      catch (e) { c.checked = !c.checked; toast(e.message, true); }
+    $$("[data-editar-usuario]", el).forEach((b) => b.addEventListener("click", () => {
+      const u = us.find((x) => String(x.id) === b.dataset.editarUsuario), eu = u.id === estado.usuario.id;
+      modal(`<h2>${esc(u.nome)}</h2><form id="f-edit" class="grade"><label>Nome<input name="nome" required value="${esc(u.nome)}"></label>
+        ${eu ? '<p class="nota">Você não pode mudar o próprio acesso. Para trocar sua senha, clique no seu nome no menu.</p>' : `${camposPapel(u)}
+        <label>Nova senha (deixe em branco para manter)<input name="senha" type="text" minlength="8" autocomplete="off" placeholder="Mínimo de 8 caracteres"></label>
+        <label class="linha-check"><input type="checkbox" name="ativo" ${u.ativo ? "checked" : ""}> Pode entrar no Locus Hub</label>`}
+        <div class="acoes"><button type="button" class="sec" data-fechar>Cancelar</button><button>Salvar</button></div></form>`);
+      const form = $("#f-edit");
+      if (!eu) ligarPapel(form);
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const corpo = { nome: form.nome.value.trim() };
+        if (!eu) {
+          Object.assign(corpo, { papel: form.papel.value, ativo: form.ativo.checked, carteira_de_id: form.papel.value === "leitura" ? Number(form.carteira_de_id.value) || null : null });
+          if (form.senha.value.trim()) corpo.senha = form.senha.value.trim();
+          if (corpo.papel === "leitura" && !corpo.carteira_de_id) return toast("Escolha a carteira que esta pessoa vai acompanhar.", true);
+        }
+        try { await api(`/api/usuarios/${u.id}`, { method: "PATCH", body: corpo }); fecharModal(); toast(corpo.senha ? "Salvo. Passe a nova senha para a pessoa." : "Salvo."); render({ manter: true }); }
+        catch (e) { toast(e.message, true); }
+      });
     }));
     $("#novo").addEventListener("click", () => {
-      modal(`<h2>Novo usuário</h2><form id="f-user" class="grade">
+      modal(`<h2>Adicionar pessoa</h2><form id="f-user" class="grade">
         <label>Nome<input name="nome" required></label><label>E-mail<input name="email" type="email" required autocapitalize="none"></label>
-        <label>Senha inicial<input name="senha" type="password" minlength="8" required></label>
-        <label>Papel<select name="papel"><option value="gestor">Gestor</option><option value="leitura">Leitura</option><option value="admin">Admin</option></select></label>
-        <label>Carteira (só para leitura)<select name="carteira_de_id"><option value="">–</option>${gestores.map((g) => `<option value="${g.id}">${esc(g.nome)}</option>`).join("")}</select></label>
-        <div class="acoes"><button type="button" class="sec" data-fechar>Cancelar</button><button>Criar</button></div></form>`);
-      $("#f-user").addEventListener("submit", async (ev) => {
+        <label>Senha inicial<input name="senha" type="text" minlength="8" required autocomplete="off" placeholder="Mínimo de 8 caracteres"></label>
+        ${camposPapel()}
+        <p class="nota">Passe o e-mail e a senha para a pessoa. Ela pode trocar a senha depois, clicando no próprio nome no menu.</p>
+        <div class="acoes"><button type="button" class="sec" data-fechar>Cancelar</button><button>Adicionar</button></div></form>`);
+      const form = $("#f-user");
+      ligarPapel(form);
+      form.nome.focus();
+      form.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = Object.fromEntries(new FormData(ev.target));
         f.email = (f.email || "").trim();
         f.senha = (f.senha || "").trim();
-        f.carteira_de_id = f.carteira_de_id ? Number(f.carteira_de_id) : null;
-        try { await api("/api/usuarios", { method: "POST", body: f }); fecharModal(); toast("Usuário criado"); render(); }
+        f.carteira_de_id = f.papel === "leitura" && f.carteira_de_id ? Number(f.carteira_de_id) : null;
+        if (f.papel === "leitura" && !f.carteira_de_id) return toast("Escolha a carteira que esta pessoa vai acompanhar.", true);
+        if (f.senha.length < 8) return toast("A senha precisa ter pelo menos 8 caracteres.", true);
+        try { await api("/api/usuarios", { method: "POST", body: f }); fecharModal(); toast(`${primeiroNome(f.nome)} já pode entrar no Locus Hub.`); render(); }
         catch (e) { toast(e.message, true); }
       });
     });
@@ -513,76 +836,104 @@ const TELAS = {
 };
 
 // ---------- cardápio: itens ----------
+const CANAL = { WHITELABEL: "site da loja", INDOOR: "consumo no local", DEFAULT: "iFood" };
 function linhaItem(i, editavel) {
-  const meta = [i.complementos.length ? `${i.complementos.length} grupo(s) de complementos` : "", i.canais.length ? `preço por canal: ${i.canais.join(", ")}` : ""].filter(Boolean).join(" · ");
+  const meta = [i.complementos.length ? plural(i.complementos.length, "grupo de complementos", "grupos de complementos") : "", i.canais.length ? `preço próprio em: ${i.canais.map((c) => CANAL[c] || c.toLowerCase()).join(", ")}` : ""].filter(Boolean).join(" · ");
   const ativo = i.status === "AVAILABLE";
   return `<div class="item ${ativo ? "" : "pausado"}" data-item="${i.id}">
     <div>${editavel ? `<input type="checkbox" data-sel style="width:auto" aria-label="Selecionar ${esc(i.nome)}">` : ""}</div>
-    <div><div class="nome" ${editavel ? 'data-editar title="Clique para editar nome e descrição" style="cursor:pointer"' : ""}>${esc(i.nome)}</div><div class="meta desc">${esc(i.descricao)}</div>${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</div>
-    <div>${editavel ? `<input class="preco" type="number" step="0.01" min="0.01" value="${i.preco.toFixed(2)}" data-preco aria-label="Preço">` : `<div class="num">${brl(i.preco)}</div>`}</div>
+    <div>${editavel ? `<button class="nome link" data-editar title="Editar nome e descrição">${esc(i.nome)}</button>` : `<div class="nome">${esc(i.nome)}</div>`}<span class="pill neutro semponto so-pausado">Pausado</span><div class="meta desc">${esc(i.descricao)}</div>${meta ? `<div class="meta">${esc(meta)}</div>` : ""}</div>
+    <div>${editavel ? `<span class="campo-preco"><span>R$</span><input class="preco" type="number" inputmode="decimal" step="0.01" min="0.01" value="${i.preco.toFixed(2)}" data-preco aria-label="Preço de ${esc(i.nome)}"></span>` : `<div class="num">${brl(i.preco)}</div>`}</div>
     <div>${editavel ? `<button class="sec" data-status style="width:100%">${ativo ? "Pausar" : "Reativar"}</button>` : `<span class="pill ${ativo ? "ok" : "neutro"}">${ativo ? "À venda" : "Pausado"}</span>`}</div></div>`;
 }
 
 function ligarItens(el) {
-  const patch = async (linha, corpo, desfazer) => {
-    try { await api(`/api/itens/${linha.dataset.item}`, { method: "PATCH", body: corpo }); toast("Salvo no iFood"); return true; }
-    catch (e) { desfazer(); toast(e.message, true); return false; }
+  const patch = async (linha, corpo, desfazer, sucesso) => {
+    try { await api(`/api/itens/${linha.dataset.item}`, { method: "PATCH", body: corpo }); sucesso?.(); return true; }
+    catch (e) { desfazer(); toast(`${e.message} Nada foi alterado.`, true); return false; }
   };
   $$("[data-item]", el).forEach((linha) => {
     const preco = $("[data-preco]", linha);
-    preco?.addEventListener("change", async () => {
-      const anterior = preco.defaultValue;
-      const v = Number(preco.value);
-      if (!(v > 0)) { preco.value = anterior; return; }
-      if (await patch(linha, { preco: v }, () => (preco.value = anterior))) preco.defaultValue = preco.value;
+    const nomeItem = () => $(".nome", linha).textContent;
+    const salvarPreco = async (v, anterior) => {
+      preco.value = Number(v).toFixed(2);
+      if (await patch(linha, { preco: Number(v) }, () => (preco.value = anterior), () => toast(`${nomeItem()}: preço agora é ${brl(Number(v))}.`, { acao: { rotulo: "Desfazer", fn: () => salvarPreco(anterior, preco.value) } }))) preco.defaultValue = preco.value;
+    };
+    preco?.addEventListener("change", () => {
+      const anterior = preco.defaultValue, v = Number(preco.value), a = Number(anterior);
+      if (!(v > 0)) { preco.value = anterior; return toast("Informe um preço maior que zero.", true); }
+      if (Math.abs(v - a) < 0.005) return;
+      // Erro de digitação em preço custa caro: mudança grande pede confirmação.
+      if (Math.abs(v - a) / a >= 0.3) {
+        modal(`<h2>Confirmar o novo preço?</h2><p>${esc(nomeItem())} vai de <b>${brl(a)}</b> para <b>${brl(v)}</b> (${v > a ? "+" : "−"}${pct(Math.abs(v - a) / a, 0)}). A mudança vale na hora no iFood.</p>
+          <div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="conf-preco">Confirmar ${brl(v)}</button></div>`, () => { if (!modal._ok) preco.value = anterior; modal._ok = false; });
+        $("#conf-preco").addEventListener("click", () => { modal._ok = true; fecharModal(); salvarPreco(v, anterior); });
+        $("#conf-preco").focus();
+      } else salvarPreco(v, anterior);
     });
     $("[data-status]", linha)?.addEventListener("click", async (ev) => {
       const b = ev.currentTarget;
-      const pausar = b.textContent === "Pausar";
-      const aplicar = (p) => { linha.classList.toggle("pausado", p); b.textContent = p ? "Reativar" : "Pausar"; };
-      aplicar(pausar); // otimista: muda já; volta se o iFood recusar
-      await patch(linha, { status: pausar ? "UNAVAILABLE" : "AVAILABLE" }, () => aplicar(!pausar));
+      const mudar = async (pausar) => {
+        const aplicar = (p) => { linha.classList.toggle("pausado", p); b.textContent = p ? "Reativar" : "Pausar"; };
+        aplicar(pausar); // otimista: muda já; volta se o iFood recusar
+        await patch(linha, { status: pausar ? "UNAVAILABLE" : "AVAILABLE" }, () => aplicar(!pausar), () => toast(`${nomeItem()} ${pausar ? "pausado: saiu do cardápio no iFood" : "reativado: voltou ao cardápio no iFood"}.`, { acao: { rotulo: "Desfazer", fn: () => mudar(!pausar) } }));
+      };
+      mudar(b.textContent === "Pausar");
     });
     $("[data-editar]", linha)?.addEventListener("click", () => {
-      const nome = $(".nome", linha).textContent;
+      const nome = nomeItem();
       const desc = $(".desc", linha).textContent;
       modal(`<h2>Editar item</h2><label>Nome<input id="ed-nome" maxlength="200" value="${esc(nome)}"></label><label>Descrição<textarea id="ed-desc" maxlength="1000">${esc(desc)}</textarea></label>
-        <p class="nota">Complementos e preços por canal são preservados.</p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="ed-salvar">Salvar no iFood</button></div>`);
+        <p class="nota">Complementos e preços por canal continuam como estão.</p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="ed-salvar">Salvar no iFood</button></div>`);
       $("#ed-nome").focus();
       $("#ed-salvar").addEventListener("click", async () => {
         const n = $("#ed-nome").value.trim(), d = $("#ed-desc").value.trim();
-        if (!n) return toast("O nome não pode ficar vazio", true);
+        if (!n) return toast("O nome não pode ficar vazio.", true);
         fecharModal();
+        if (n === nome && d === desc) return;
         $(".nome", linha).textContent = n;
         $(".desc", linha).textContent = d;
-        await patch(linha, { nome: n, descricao: d }, () => { $(".nome", linha).textContent = nome; $(".desc", linha).textContent = desc; });
+        await patch(linha, { nome: n, descricao: d }, () => { $(".nome", linha).textContent = nome; $(".desc", linha).textContent = desc; }, () => toast("Texto salvo no iFood."));
       });
     });
   });
 
   const barra = $("#lote");
-  const selecionados = () => $$("[data-sel]:checked", el).map((c) => Number(c.closest("[data-item]").dataset.item));
+  const marcados = () => $$("[data-sel]:checked", el).map((c) => c.closest("[data-item]"));
+  const selecionados = () => marcados().map((l) => Number(l.dataset.item));
   const atualizarBarra = () => {
     const n = selecionados().length;
     barra.classList.toggle("hidden", !n);
     $("#lote-n").textContent = `${n} ${n === 1 ? "item selecionado" : "itens selecionados"}`;
   };
   $$("[data-sel]", el).forEach((c) => c.addEventListener("change", atualizarBarra));
+  $$("[data-sel-cat]", el).forEach((b) => b.addEventListener("click", () => {
+    const cs = $$("[data-item]:not(.hidden) [data-sel]", b.closest(".cat")), todos = cs.every((c) => c.checked);
+    cs.forEach((c) => (c.checked = !todos));
+    atualizarBarra();
+  }));
   $("#lote-limpar")?.addEventListener("click", () => { $$("[data-sel]", el).forEach((c) => (c.checked = false)); atualizarBarra(); });
   const resultadoLote = (r) => {
-    if (r.falhas.length) toast(`${r.atualizados} atualizados, ${r.falhas.length} loja(s) com falha: ${r.falhas[0].erro}`, true);
-    else toast(`${r.atualizados} itens atualizados no iFood`);
-    render();
+    if (r.falhas.length) toast(`${plural(r.atualizados, "item atualizado", "itens atualizados")}, mas o iFood recusou parte: ${r.falhas[0].erro}`, true);
+    else toast(`${plural(r.atualizados, "item atualizado", "itens atualizados")} no iFood.`);
+    render({ manter: true });
   };
   barra?.querySelectorAll("[data-lote]").forEach((b) => b.addEventListener("click", async () => {
     try { resultadoLote(await api("/api/itens/lote/status", { method: "PATCH", body: { item_ids: selecionados(), status: b.dataset.lote } })); }
     catch (e) { toast(e.message, true); }
   }));
-  $("#lote-aplicar-preco")?.addEventListener("click", async () => {
-    const v = Number($("#lote-preco").value);
-    if (!(v > 0)) return toast("Informe um preço válido", true);
-    try { resultadoLote(await api("/api/itens/lote/preco", { method: "PATCH", body: { itens: selecionados().map((id) => ({ item_id: id, preco: v })) } })); }
-    catch (e) { toast(e.message, true); }
+  $("#lote-aplicar-preco")?.addEventListener("click", () => {
+    const p = Number($("#lote-pct").value);
+    if (!p || p <= -90 || p > 200) return toast("Informe o percentual de reajuste. Ex.: 5 para subir 5%, -10 para baixar 10%.", true);
+    const itens = marcados().map((l) => { const a = Number($("[data-preco]", l).defaultValue); return { item_id: Number(l.dataset.item), nome: $(".nome", l).textContent, de: a, preco: Math.max(0.01, Math.round(a * (1 + p / 100) * 100) / 100) }; });
+    modal(`<h2>${p > 0 ? "Subir" : "Baixar"} ${pct(Math.abs(p) / 100)} em ${plural(itens.length, "item", "itens")}?</h2>
+      <div class="previa">${itens.slice(0, 8).map((i) => `<div><span>${esc(i.nome)}</span><span>${brl(i.de)} → <b>${brl(i.preco)}</b></span></div>`).join("")}${itens.length > 8 ? `<div class="nota">e mais ${itens.length - 8}</div>` : ""}</div>
+      <p class="nota">Os novos preços valem na hora no iFood.</p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="conf-lote">Aplicar reajuste</button></div>`);
+    $("#conf-lote").addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      try { const r = await api("/api/itens/lote/preco", { method: "PATCH", body: { itens: itens.map(({ item_id, preco }) => ({ item_id, preco })) } }); fecharModal(); resultadoLote(r); }
+      catch (err) { fecharModal(); toast(err.message, true); }
+    });
   });
 }
 
@@ -593,14 +944,79 @@ function modal(html, aoFechar) {
   f.className = "modal-fundo";
   f.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
   f._aoFechar = aoFechar;
-  f.addEventListener("click", (e) => { if (e.target === f || e.target.closest("[data-fechar]")) fecharModal(); });
+  f._foco = document.activeElement;
+  f.addEventListener("mousedown", (e) => { f._fora = e.target === f; });
+  f.addEventListener("click", (e) => { if ((e.target === f && f._fora) || e.target.closest("[data-fechar]")) fecharModal(); });
   document.body.appendChild(f);
+  ($("h2", f) || f).setAttribute("tabindex", "-1");
+  $("input,textarea,select,button:not([data-fechar])", f)?.focus();
 }
 function fecharModal() {
   const f = $(".modal-fundo");
   if (!f) return;
   f.remove();
   f._aoFechar?.();
+  f._foco?.focus?.();
+}
+
+// ---------- ajuda, boas-vindas e conta ----------
+function ajuda() {
+  const p = estado.usuario.papel;
+  modal(`<h2>Como ler o Locus Hub</h2>
+    <div class="ajuda">
+      <h3>As cores</h3>
+      <p><span class="pill critico">Crítico</span> A loja está perdendo venda agora: suspensa pelo iFood, repasse bloqueado, sistema de pedidos desligado, queda de 15% ou mais, ou mais de 10% de cancelamento.</p>
+      <p><span class="pill atencao">Atenção</span> Merece uma conversa nesta semana: queda entre 8% e 15%, cancelamento acima de 5%, nota abaixo de 4,3 ou loja pausada.</p>
+      <p><span class="pill ok">Tudo certo</span> Nada fora do normal. Loja fechada fora do horário dela conta como tudo certo.</p>
+      <h3>O que é "queda"</h3>
+      <p>Cada loja é comparada com ela mesma: as vendas dos últimos 7 dias contra a média das 12 semanas anteriores. Só vira alerta quando a diferença é maior que a oscilação normal daquela loja.</p>
+      <h3>A fila de trabalho</h3>
+      <p><b>A fazer</b>: lojas com pendência e ninguém cuidando. <b>Assumir</b> avisa a equipe que a loja está com você. <b>Anotar</b> registra o que foi combinado. <b>Concluir</b> encerra o atendimento; se o problema continuar, a loja volta para A fazer.</p>
+      <h3>De onde vêm os números</h3>
+      <p>Do iFood, fechados até ontem. ${estado.usuario.demonstracao ? "<b>Hoje o painel está em demonstração</b>: lojas e números são fictícios até o iFood liberar a integração." : ""}</p>
+      <h3>O seu acesso</h3>
+      <p>${{ admin: "Administrador: você vê e edita a empresa toda e cuida da equipe.", gestor: "Gestor de carteira: você vê e edita só as suas lojas.", leitura: `Leitura: você acompanha a carteira de ${esc(estado.usuario.carteira_de || "um gestor")}, sem alterar nada.` }[p]}</p>
+      <p class="nota">Atalho: aperte / para buscar uma loja de qualquer tela.</p>
+    </div><div class="acoes"><button data-fechar>Entendi</button></div>`);
+}
+
+function boasVindas() {
+  const chave = `lh_visto_${estado.usuario.id}`;
+  if (localStorage.getItem(chave)) return;
+  localStorage.setItem(chave, "1");
+  const p = estado.usuario.papel;
+  const passos = p === "leitura" ? [
+    ["Início", "Mostra as lojas da carteira que precisam de atenção, com o motivo de cada uma."],
+    ["Cores", "Vermelho é urgente, amarelo merece uma conversa na semana, verde está tudo certo."],
+    ["Seu acesso", "É de leitura: você vê tudo da carteira, sem alterar nada."],
+  ] : [
+    ["Comece pelo Início", "As lojas que precisam de você aparecem da mais urgente para a menos, com o motivo e o que fazer."],
+    ["Assuma, anote, conclua", "Clique em Assumir para a equipe saber que a loja está com você. Anote o que combinou e conclua quando resolver."],
+    ["Tudo a um clique", "WhatsApp do responsável com mensagem pronta, cardápio e histórico ficam dentro de cada loja."],
+    ...(p === "admin" ? [["Empresa e equipe", "Em Visão da empresa você compara os gestores. Em Equipe, cria e ajusta os acessos."]] : []),
+  ];
+  modal(`<h2>Bem-vindo ao Locus Hub, ${esc(primeiroNome(estado.usuario.nome))}</h2>
+    <ol class="boas-vindas">${passos.map(([t, d]) => `<li><b>${t}</b><span>${d}</span></li>`).join("")}</ol>
+    <p class="nota">Para rever isto depois, clique no ? no topo da tela.</p><div class="acoes"><button data-fechar>Começar</button></div>`);
+}
+
+function conta() {
+  const u = estado.usuario;
+  modal(`<h2>Minha conta</h2><dl class="dl"><dt>Nome</dt><dd>${esc(u.nome)}</dd><dt>E-mail</dt><dd>${esc(u.email)}</dd><dt>Acesso</dt><dd>${esc(PAPEL[u.papel])}${u.carteira_de ? `, carteira de ${esc(u.carteira_de)}` : ""}</dd></dl>
+    <form id="f-senha" class="grade"><h3 style="margin:8px 0 0">Trocar a senha</h3>
+      <label>Senha atual<input name="atual" type="password" autocomplete="current-password" required></label>
+      <label>Nova senha<input name="nova" type="password" autocomplete="new-password" minlength="8" required placeholder="Mínimo de 8 caracteres"></label>
+      <label>Repita a nova senha<input name="nova2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="erro" id="senha-erro" role="alert"></p>
+      <div class="acoes"><button type="button" class="sec" id="sair-conta">Sair do Locus Hub</button><button type="button" class="sec" data-fechar>Fechar</button><button>Trocar a senha</button></div></form>`);
+  $("#sair-conta").addEventListener("click", () => { fecharModal(); sair(); });
+  $("#f-senha").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target, erro = $("#senha-erro");
+    if (f.nova.value.trim() !== f.nova2.value.trim()) { erro.textContent = "As duas senhas novas não são iguais."; return; }
+    try { await api("/api/auth/senha", { method: "POST", body: { atual: f.atual.value, nova: f.nova.value } }); fecharModal(); toast("Senha trocada. Use a nova no próximo acesso."); }
+    catch (e) { erro.textContent = e.message; }
+  });
 }
 
 // ---------- Leaflet (só carrega na tela do mapa) ----------
@@ -620,32 +1036,43 @@ function carregarLeaflet() {
 }
 
 // ---------- navegação ----------
-const NOMES = { panorama: "Panorama", dashboard: "Minha carteira", fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Onboarding", usuarios: "Usuários", loja: "Loja" };
+const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja" });
+const ICONE_ROTA = { inicio: "inicio" };
 
 function menu() {
+  const N = NOMES();
   const grupos = [
-    ["Visão geral", [ehAdmin() && ["panorama", "Panorama"], ["dashboard", ehAdmin() ? "Dashboard" : estado.usuario.papel === "leitura" ? "Carteira" : "Minha carteira"]]],
-    ["Operação", [["fila", "Fila de trabalho", estado.criticos, "critico"], ["mapa", "Mapa"], ["avisos", "Avisos", estado.naoLidos]]],
-    ["Lojas", [["cardapio", "Cardápio"], ["onboarding", "Onboarding"]]],
-    ehAdmin() && ["Administração", [["usuarios", "Usuários"]]],
+    ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["avisos", estado.naoLidos, "", "avisos não lidos"]]],
+    ["Lojas", [["dashboard"], ["mapa"], ["cardapio"], ["onboarding"]]],
+    ehAdmin() && ["Empresa", [["panorama"], ["usuarios"]]],
   ].filter(Boolean);
-  const atual = location.hash.slice(2).split(/[/?]/)[0];
-  $("#nav").innerHTML = grupos.map(([rot, itens]) => `<div class="grupo-nav"><div class="rot">${rot}</div>${itens.filter(Boolean).map(([k, t, n, cls]) =>
-    `<a href="#/${k}" class="${k === atual ? "ativo" : ""}" ${k === atual ? 'aria-current="page"' : ""}>${ico(k)}${t}${n ? `<span class="contador ${cls || ""}">${n}</span>` : ""}</a>`).join("")}</div>`).join("");
+  const hash = location.hash.slice(2).split(/[/?]/)[0];
+  const atual = hash === "loja" ? "dashboard" : hash;
+  $("#nav").innerHTML = grupos.map(([rot, itens]) => `<div class="grupo-nav"><div class="rot">${rot}</div>${itens.map(([k, n, cls, oque]) =>
+    `<a href="#/${k}" class="${k === atual ? "ativo" : ""}" ${k === atual ? 'aria-current="page"' : ""}>${ico(ICONE_ROTA[k] || k)}${N[k]}${n ? `<span class="contador ${cls || ""}" title="${n} ${oque}">${n}</span>` : ""}</a>`).join("")}</div>`).join("");
+  $("#barra-movel").innerHTML = [["inicio", "Início"], ["fila", "Fila", estado.aFazer, "critico"], ["avisos", "Avisos", estado.naoLidos], ["dashboard", "Lojas"]].map(([k, t, n, cls]) =>
+    `<a href="#/${k}" class="${k === atual ? "ativo" : ""}">${ico(k)}<span>${t}</span>${n ? `<i class="contador ${cls || ""}">${n > 99 ? "99+" : n}</i>` : ""}</a>`).join("") + `<button type="button" id="mais-movel">${ico("menu")}<span>Mais</span></button>`;
+  $("#mais-movel").addEventListener("click", () => abrirMenu(true));
 }
 
-function definirMigalha(partes) {
-  $("#migalha").innerHTML = partes.map((p, i) => (i === partes.length - 1 ? `<strong>${esc(p)}</strong>` : esc(p))).join(" / ");
+function abrirMenu(aberto) {
+  $("#lateral").classList.toggle("aberta", aberto);
+  $("#veu").classList.toggle("hidden", !aberto);
+}
+
+function definirMigalha(partes, voltar) {
+  $("#migalha").innerHTML = partes.map((p, i) => (i === partes.length - 1 ? `<strong>${esc(p)}</strong>` : voltar ? `<a href="${voltar}">${esc(p)}</a>` : esc(p))).join(' <span class="barra">/</span> ');
+  document.title = `${partes[partes.length - 1]} · Locus Hub`;
 }
 
 function barraPeriodo(rota) {
   const usa = ["panorama", "dashboard", "mapa", "loja"].includes(rota);
   $("#periodo").classList.toggle("hidden", !usa);
-  $("#periodo").innerHTML = [7, 30, 90].map((d) => `<button class="${d === estado.dias ? "ativo" : ""}" data-dias="${d}" title="Últimos ${d} dias">${d}d</button>`).join("");
+  $("#periodo").innerHTML = [7, 30, 90].map((d) => `<button class="${d === estado.dias ? "ativo" : ""}" data-dias="${d}" aria-pressed="${d === estado.dias}" title="Números dos últimos ${d} dias, comparados aos ${d} dias anteriores">${d} dias</button>`).join("");
   $$("#periodo [data-dias]").forEach((b) => b.addEventListener("click", () => {
     estado.dias = Number(b.dataset.dias);
     localStorage.setItem("lh_dias", estado.dias);
-    render();
+    render({ manter: true });
   }));
 }
 
@@ -653,7 +1080,7 @@ async function atualizarContadores() {
   try {
     const [av, fila] = await Promise.all([api("/api/avisos?so_nao_lidos=true&limite=1", { semCache: true }), api("/api/fila")]);
     estado.naoLidos = av.nao_lidos;
-    estado.criticos = fila.contagem.critico;
+    estado.aFazer = fila.itens.filter((f) => f.nivel !== "ok" && !f.atendimento).length;
     menu();
   } catch { /* contadores são opcionais */ }
 }
@@ -662,21 +1089,30 @@ async function carregarLojas() {
   return (estado.lojas = await api("/api/lojas"));
 }
 
-async function render() {
+async function render({ manter = false } = {}) {
   const [rota, param] = location.hash.slice(2).split("?")[0].split("/");
-  const padrao = ehAdmin() ? "panorama" : "dashboard";
-  const tela = TELAS[rota] && (rota !== "panorama" || ehAdmin()) && (rota !== "usuarios" || ehAdmin()) ? rota : null;
-  if (!tela) { location.hash = `#/${padrao}`; return; }
+  const tela = TELAS[rota] && (!["panorama", "usuarios"].includes(rota) || ehAdmin()) ? rota : null;
+  if (!tela) { location.replace("#/inicio"); return; }
   TELAS.mapa._mapa?.remove();
   TELAS.mapa._mapa = null;
   menu();
   barraPeriodo(tela);
-  definirMigalha([NOMES[tela] || tela]);
-  $("#lateral").classList.remove("aberta");
+  definirMigalha([NOMES()[tela] || tela]);
+  abrirMenu(false);
   const el = $("#tela");
   // Cada render ganha a própria caixa: se o usuário trocar de tela no meio do carregamento,
   // a resposta atrasada cai numa caixa que já saiu da página e não sobrescreve nada.
   const caixa = document.createElement("div");
+  const rolagem = window.scrollY;
+  if (manter && el.firstElementChild) {
+    // Atualização no lugar (depois de uma ação): monta fora da página e troca de uma vez, sem piscar nem perder a posição.
+    try { await TELAS[tela](caixa, param); } catch (e) { toast(e.message, true); return; }
+    if (location.hash.slice(2).split("?")[0].split("/")[0] !== rota) return;
+    el.replaceChildren(caixa);
+    if (tela === "mapa") TELAS.mapa._mapa?.invalidateSize();
+    window.scrollTo(0, rolagem);
+    return;
+  }
   caixa.innerHTML = esqueleto();
   el.replaceChildren(caixa);
   window.scrollTo(0, 0);
@@ -684,6 +1120,7 @@ async function render() {
     await TELAS[tela](caixa, param);
     if (tela === "mapa") TELAS.mapa._mapa?.invalidateSize();
   } catch (e) {
+    if (!estado.usuario) return;
     caixa.innerHTML = `<div class="cartao">${vazio("Não foi possível carregar esta tela", e.message)}<div class="acoes" style="justify-content:center"><button data-tentar>Tentar de novo</button></div></div>`;
     $("[data-tentar]", caixa).addEventListener("click", () => { cache.clear(); render(); });
   }
@@ -700,7 +1137,7 @@ function ligarBuscaGlobal() {
     const lojas = estado.lojas || (await carregarLojas().catch(() => []));
     achadas = lojas.filter((l) => `${l.nome} ${l.cidade} ${l.uf} ${l.gestor || ""}`.toLowerCase().includes(f)).slice(0, 8);
     sel = 0;
-    res.innerHTML = achadas.length ? achadas.map((l, i) => `<a href="#/loja/${l.id}" class="${i === sel ? "sel" : ""}" role="option"><span>${esc(l.nome)}</span><span class="sec-txt">${esc(l.cidade)}/${esc(l.uf)}</span></a>`).join("") : '<div class="nota" style="padding:10px">Nenhuma loja encontrada</div>';
+    res.innerHTML = achadas.length ? achadas.map((l, i) => `<a href="#/loja/${l.id}" class="${i === sel ? "sel" : ""}" role="option"><span>${esc(l.nome)}</span><span class="sec-txt">${esc(l.cidade)}/${esc(l.uf)}</span></a>`).join("") : `<div class="nota" style="padding:10px">Nenhuma loja com "${esc(inp.value.trim())}"${ehAdmin() ? "" : " na sua carteira"}.</div>`;
     res.classList.remove("hidden");
   };
   inp.addEventListener("input", mostrar);
@@ -719,32 +1156,38 @@ function ligarBuscaGlobal() {
   document.addEventListener("click", (e) => { if (!e.target.closest(".busca")) fechar(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && !e.target.closest("input,textarea,select")) { e.preventDefault(); inp.focus(); }
-    if (e.key === "Escape") fecharModal();
+    if (e.key === "Escape") { fecharModal(); abrirMenu(false); }
   });
 }
 
 // ---------- sessão ----------
-function sair() {
+function sair(motivo = "") {
   estado.token = null;
   estado.usuario = null;
   estado.lojas = null;
   cache.clear();
   localStorage.removeItem("lh_token");
+  fecharModal();
   $("#app").classList.add("hidden");
   $("#login").classList.remove("hidden");
+  $("#login-erro").textContent = motivo;
+  document.title = "Entrar · Locus Hub";
   setTimeout(() => $("#login-form input[name=email]")?.focus(), 0);
 }
 
 async function entrar() {
   estado.usuario = await api("/api/auth/me", { semCache: true });
-  $("#quem-nome").textContent = estado.usuario.nome;
-  $("#quem-papel").textContent = estado.usuario.papel;
-  $("#quem-iniciais").textContent = iniciais(estado.usuario.nome);
+  const u = estado.usuario;
+  $("#quem-nome").textContent = u.nome;
+  $("#quem-papel").textContent = PAPEL[u.papel] || u.papel;
+  $("#quem-iniciais").textContent = iniciais(u.nome);
+  $("#demo").classList.toggle("hidden", !u.demonstracao);
   $("#login").classList.add("hidden");
   $("#app").classList.remove("hidden");
+  if (!location.hash || location.hash === "#/") history.replaceState(null, "", "#/inicio");
   await render();
-  atualizarContadores();
   carregarLojas().catch(() => {});
+  if (!location.hash.startsWith("#/inicio")) atualizarContadores();
 }
 
 $("#login-form").addEventListener("submit", async (ev) => {
@@ -764,14 +1207,21 @@ $("#login-form").addEventListener("submit", async (ev) => {
   } catch (e) { $("#login-erro").textContent = e.message; }
   finally { b.disabled = false; b.textContent = "Entrar"; }
 });
-$("#ver-senha").addEventListener("click", () => {
-  const i = $("#login-form input[name=senha]");
-  i.type = i.type === "password" ? "text" : "password";
+$("#ver-senha").addEventListener("click", (e) => {
+  const i = $("#login-form input[name=senha]"), ver = i.type === "password";
+  i.type = ver ? "text" : "password";
+  e.currentTarget.setAttribute("aria-label", ver ? "Esconder senha" : "Mostrar senha");
+  e.currentTarget.title = ver ? "Esconder senha" : "Mostrar senha";
 });
-$("#sair").addEventListener("click", sair);
-$("#abrir-menu").addEventListener("click", () => $("#lateral").classList.toggle("aberta"));
-window.addEventListener("hashchange", () => { $("#busca").value = ""; $("#resultados").classList.add("hidden"); if (estado.usuario) render(); });
+$("#esqueci").addEventListener("click", () => $("#esqueci-txt").classList.toggle("hidden"));
+$("#sair").addEventListener("click", () => sair());
+$("#quem").addEventListener("click", conta);
+$("#ajuda").addEventListener("click", ajuda);
+$("#demo").addEventListener("click", ajuda);
+$("#abrir-menu").addEventListener("click", () => abrirMenu(!$("#lateral").classList.contains("aberta")));
+$("#veu").addEventListener("click", () => abrirMenu(false));
+window.addEventListener("hashchange", () => { $("#busca").value = ""; $("#resultados").classList.add("hidden"); fecharModal(); if (estado.usuario) render(); });
 ligarBuscaGlobal();
 
-if (estado.token) entrar().catch(sair);
+if (estado.token) entrar().catch((e) => { if (estado.token) sair(e.message.startsWith("Sem conexão") ? e.message : ""); });
 else sair();

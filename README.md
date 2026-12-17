@@ -13,6 +13,9 @@ quem cuida de qual loja, o que mudou no cardápio e qual loja precisa de atenç�
 | Área | Rota(s) | Quem acessa |
 |---|---|---|
 | Login JWT e papéis | `POST /api/auth/login`, `GET /api/auth/me` | todos |
+| Início: por onde começar, o que mudou, semana da carteira | `GET /api/inicio` | todos (recortado) |
+| Acompanhamento da loja (assumir, anotar, concluir) e histórico | `POST /api/lojas/{id}/anotacoes`, `GET /api/lojas/{id}/historico` | admin+gestor / todos |
+| Trocar a própria senha | `POST /api/auth/senha` | todos |
 | Panorama da empresa (KPIs, por gestor, ranking) | `GET /api/panorama` | admin |
 | Dashboard da carteira | `GET /api/dashboard` | todos (recortado) |
 | Fila de trabalho por gravidade | `GET /api/fila` | todos (recortado) |
@@ -27,6 +30,17 @@ quem cuida de qual loja, o que mudou no cardápio e qual loja precisa de atenç�
 | Usuários e carteiras | `GET/POST/PATCH /api/usuarios`, `PATCH /api/lojas/{id}/gestor` | admin |
 
 Documentação interativa em `/api/docs`.
+
+### Como a experiência foi pensada
+
+O painel responde a uma pergunta: **qual loja precisa de mim agora e o que eu faço?**
+
+- **Início** é a primeira tela de todo mundo: as lojas com pendência em ordem de urgência, cada uma com o motivo em português simples e o próximo passo sugerido (`O_QUE_FAZER` em `app/metricas.py`).
+- **Fila de trabalho** tem três abas: A fazer, Em andamento e Tudo certo. *Assumir* avisa a equipe de quem está cuidando, *Anotar* registra o combinado e *Concluir* encerra. Se o problema continuar, a loja volta para A fazer.
+- **Página da loja** junta motivo, ação, WhatsApp com mensagem pronta, números e o histórico (anotações da equipe e mudanças no iFood).
+- **Cardápio** protege contra erro: mudança de preço de 30% ou mais pede confirmação, toda alteração tem Desfazer e o reajuste em lote é por percentual, com prévia.
+- Sem jargão na tela (nada de "desvios", "PDV", "merchant"), ajuda no `?` do topo, boas-vindas no primeiro acesso e aviso de **Demonstração** enquanto `METRICS_PROVIDER=mock`.
+- No celular as tabelas viram cartões e há uma barra de atalhos embaixo.
 
 ### Regras de produto
 
@@ -51,7 +65,7 @@ python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\act
 pip install -r requirements-dev.txt
 python seed.py                 # cria locus_hub.db com dados fictícios (APAGA o banco)
 uvicorn app.main:app --reload  # http://localhost:8000
-pytest -q                      # 16 testes
+pytest -q                      # 21 testes
 ```
 
 Acessos do seed (senha `locus2026`): `isaac@locus.local` (admin), `daniel@locus.local` (gestor), `karolaine@locus.local` (leitura, carteira do Daniel). Os outros gestores seguem o padrão `nome@locus.local`.

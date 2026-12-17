@@ -29,7 +29,7 @@ class UsuarioIn(BaseModel):
 
 def _validar(db: Session, papel: str, carteira_de_id: int | None):
     if papel not in PAPEIS:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "papel invalido")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Papel inválido")
     if papel == "leitura" and carteira_de_id is not None:
         g = db.get(Usuario, carteira_de_id)
         if g is None or g.papel != "gestor":
@@ -40,7 +40,7 @@ def _validar(db: Session, papel: str, carteira_de_id: int | None):
 def criar(dados: UsuarioIn, db: Session = Depends(get_db), u: Usuario = Depends(so_admin)):
     _validar(db, dados.papel, dados.carteira_de_id)
     if db.scalar(select(Usuario).where(func.lower(Usuario.email) == dados.email.lower())):
-        raise HTTPException(status.HTTP_409_CONFLICT, "E-mail ja cadastrado")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Já existe um usuário com este e-mail")
     novo = Usuario(
         email=dados.email.lower(), nome=dados.nome, senha_hash=hash_senha(dados.senha.strip()), papel=dados.papel,
         carteira_de_id=dados.carteira_de_id if dados.papel == "leitura" else None,
@@ -62,11 +62,11 @@ class UsuarioPatch(BaseModel):
 def editar(usuario_id: int, dados: UsuarioPatch, db: Session = Depends(get_db), u: Usuario = Depends(so_admin)):
     alvo = db.get(Usuario, usuario_id)
     if alvo is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuario nao encontrado")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuário não encontrado")
     papel = dados.papel or alvo.papel
     _validar(db, papel, dados.carteira_de_id)
     if alvo.id == u.id and (dados.ativo is False or (dados.papel and dados.papel != "admin")):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Voce nao pode remover o proprio acesso de admin")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Você não pode remover o próprio acesso de administrador")
     if dados.nome is not None:
         alvo.nome = dados.nome
     if dados.ativo is not None:
@@ -88,7 +88,7 @@ class GestorIn(BaseModel):
 def atribuir_gestor(loja_id: int, dados: GestorIn, db: Session = Depends(get_db), u: Usuario = Depends(so_admin)):
     loja = db.get(Loja, loja_id)
     if loja is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Loja nao encontrada")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Loja não encontrada")
     if dados.gestor_id is not None:
         g = db.get(Usuario, dados.gestor_id)
         if g is None or g.papel != "gestor":

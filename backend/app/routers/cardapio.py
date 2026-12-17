@@ -88,7 +88,7 @@ def _falhou(db: Session, muts: list[Mutacao], erro: Exception, antes: dict | lis
         m = db.merge(m)
         m.estado, m.erro = "falhou", str(erro)[:500]
     db.commit()
-    raise HTTPException(status.HTTP_502_BAD_GATEWAY, {"erro": f"iFood recusou a alteracao: {erro}", "rollback": antes})
+    raise HTTPException(status.HTTP_502_BAD_GATEWAY, {"erro": f"O iFood recusou a alteração: {erro}", "rollback": antes})
 
 
 @router.patch("/itens/{item_id}")

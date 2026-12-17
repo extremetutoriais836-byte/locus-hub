@@ -41,14 +41,14 @@ def loja_ou_404(db: Session, usuario: Usuario, loja_id: int) -> Loja:
     para nao confirmar que o id existe."""
     loja = db.scalar(escopo_lojas(usuario).where(Loja.id == loja_id))
     if loja is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Loja nao encontrada")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Loja não encontrada")
     return loja
 
 
 def item_ou_404(db: Session, usuario: Usuario, item_id: int) -> Item:
     item = db.get(Item, item_id)
     if item is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Item nao encontrado")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Item não encontrado")
     loja_ou_404(db, usuario, item.loja_id)
     return item
 
@@ -56,6 +56,6 @@ def item_ou_404(db: Session, usuario: Usuario, item_id: int) -> Item:
 def aviso_ou_404(db: Session, usuario: Usuario, aviso_id: int) -> Aviso:
     aviso = db.get(Aviso, aviso_id)
     if aviso is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Aviso nao encontrado")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Aviso não encontrado")
     loja_ou_404(db, usuario, aviso.loja_id)
     return aviso
