@@ -15,7 +15,9 @@ Homologacao: com IFOOD_BI_HOMOLOGACAO=1 toda chamada leva o header
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import logging
 import random
 import time
@@ -357,6 +359,38 @@ class IfoodAnalytics:
             msg = MENSAGENS.get(ultimo.status_code) or "O iFood está instável agora. Tente de novo em alguns minutos."
             raise ErroVendas(msg, ultimo.status_code)
         return ultimo.json()
+
+
+def claims_token(token: str) -> dict[str, Any]:
+    """Le o conteudo (payload) do token JWT do iFood, sem validar assinatura.
+
+    Serve so para diagnostico: mostra escopos e lojas que o token libera.
+    Nunca devolve o token em si."""
+    try:
+        meio = token.split(".")[1]
+        meio += "=" * (-len(meio) % 4)
+        dados = json.loads(base64.urlsafe_b64decode(meio))
+    except Exception:
+        return {"erro": "token em formato desconhecido"}
+    return {k: v for k, v in dados.items() if k not in ("jti", "nonce", "sid")}
+
+
+def diagnostico_token() -> dict[str, Any]:
+    """Pega um token com cada chave configurada e mostra o que ele libera."""
+    a = IfoodAnalytics()
+    saida = []
+    for cid, segredo in a.chaves:
+        r = a.http.post(
+            "/authentication/v1.0/oauth/token",
+            data={"grantType": "client_credentials", "clientId": cid, "clientSecret": segredo},
+        )
+        item: dict[str, Any] = {"app": cid[:8] + "...", "status": r.status_code}
+        if r.status_code == 200:
+            item["claims"] = claims_token(r.json().get("accessToken", ""))
+        else:
+            item["resposta"] = r.text[:300]
+        saida.append(item)
+    return {"homologacao": a.homologacao, "chaves": saida}
 
 
 def provider_vendas() -> ProviderVendas:

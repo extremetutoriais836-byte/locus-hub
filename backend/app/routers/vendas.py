@@ -58,6 +58,12 @@ def vendas_loja(
     return r
 
 
+@router.get("/homologacao/token")
+def homologacao_token(u: Usuario = Depends(so_admin)):
+    """Diagnostico: o que o token de cada app do iFood libera (escopos e lojas)."""
+    return analytics.diagnostico_token()
+
+
 @router.get("/homologacao/bi")
 def homologacao_bi(
     merchant_id: str = Query("", description="merchantId da loja de teste"),
