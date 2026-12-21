@@ -25,7 +25,9 @@ const dataBr = (iso) => (iso ? new Date(iso + "T12:00:00").toLocaleDateString("p
 const comoData = (iso) => new Date(iso + (/Z|[+-]\d\d:\d\d$/.test(iso) ? "" : "Z"));
 const dataHora = (iso) => (iso ? comoData(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "–");
 const NIVEL = { critico: "Crítico", atencao: "Atenção", ok: "Tudo certo" };
-const COR_NIVEL = { critico: "#ff8a65", atencao: "#f2c46d", ok: "#6fd3a0" };
+const temaAtual = () => (document.documentElement.dataset.tema === "escuro" ? "escuro" : "claro");
+const corTema = (nome) => getComputedStyle(document.documentElement).getPropertyValue("--" + nome).trim();
+const COR_NIVEL = new Proxy({}, { get: (_, n) => (temaAtual() === "escuro" ? { critico: "#ff8a65", atencao: "#f2c46d", ok: "#6fd3a0" } : { critico: "#d9501c", atencao: "#c98f00", ok: "#1f9d62" })[n] });
 const PAPEL = { admin: "Administrador", gestor: "Gestor de carteira", leitura: "Leitura" };
 const CONEXAO = { pendente: "Não conectada", convidada: "Convite enviado", conectada: "Conectada" };
 const iniciais = (n) => (n || "?").split(" ").slice(0, 2).map((p) => p[0]).join("").toUpperCase();
@@ -73,6 +75,10 @@ const ICONES = {
   isca: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
   vendas: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
   homologacao: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6zM8.5 12l2.5 2.5 5-5"/>',
+  noticias: '<path d="M4 5h13v14a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2zM17 9h3v10a2 2 0 0 1-2 2M8 9h5v4H8zM8 17h5"/>',
+  sol: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  lua: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/>',
+  relogio: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
 };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONES[n] || ""}</svg>`;
 
@@ -146,9 +152,9 @@ function grafico(serie, dias = 0) {
   const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   const linhas = [0, 0.25, 0.5, 0.75, 1].map((f) => {
     const v = max * f, yy = y(v).toFixed(1);
-    return `<line x1="${PE}" x2="${W - PD}" y1="${yy}" y2="${yy}" stroke="#ffffff12"/><text x="${PE - 8}" y="${+yy + 4}" font-size="11" fill="#9ca4b3" text-anchor="end">${esc(brlCurto(v))}</text>`;
+    return `<line x1="${PE}" x2="${W - PD}" y1="${yy}" y2="${yy}" style="stroke:var(--grade)"/><text x="${PE - 8}" y="${+yy + 4}" font-size="11" style="fill:var(--fraco)" text-anchor="end">${esc(brlCurto(v))}</text>`;
   }).join("");
-  const marcas = [0, Math.floor(serie.length / 2), serie.length - 1].map((i) => `<text x="${x(i)}" y="${H - 6}" font-size="11" fill="#9ca4b3" text-anchor="${i === 0 ? "start" : i === serie.length - 1 ? "end" : "middle"}">${esc(dataBr(serie[i].data))}</text>`).join("");
+  const marcas = [0, Math.floor(serie.length / 2), serie.length - 1].map((i) => `<text x="${x(i)}" y="${H - 6}" font-size="11" style="fill:var(--fraco)" text-anchor="${i === 0 ? "start" : i === serie.length - 1 ? "end" : "middle"}">${esc(dataBr(serie[i].data))}</text>`).join("");
   const ini = dias && dias < serie.length ? x(serie.length - dias) : null;
   const faixa = ini != null ? `<rect x="${ini.toFixed(1)}" y="${PT}" width="${(W - PD - ini).toFixed(1)}" height="${H - PT - PB}" fill="#7796f214"/><line x1="${ini.toFixed(1)}" x2="${ini.toFixed(1)}" y1="${PT}" y2="${H - PB}" stroke="#7796f266" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>` : "";
   const id = "g" + Math.random().toString(36).slice(2, 7);
@@ -157,7 +163,7 @@ function grafico(serie, dias = 0) {
       <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7796f2" stop-opacity=".35"/><stop offset="1" stop-color="#7796f2" stop-opacity="0"/></linearGradient></defs>
       ${linhas}${faixa}<polygon points="${PE},${H - PB} ${pts} ${x(vals.length - 1)},${H - PB}" fill="url(#${id})"/>
       <polyline points="${pts}" fill="none" stroke="#7796f2" stroke-width="2" vector-effect="non-scaling-stroke"/>
-      <line class="cursor" x1="0" x2="0" y1="${PT}" y2="${H - PB}" stroke="#ffffff40" visibility="hidden" vector-effect="non-scaling-stroke"/>
+      <line class="cursor" x1="0" x2="0" y1="${PT}" y2="${H - PB}" style="stroke:var(--linha-forte)" visibility="hidden" vector-effect="non-scaling-stroke"/>
       ${marcas}
     </svg><div class="grafico-dica hidden"></div></div>`;
 }
@@ -380,9 +386,17 @@ function textoAviso(a) {
 const origemAviso = (a) => (a.origem === "LOCUS" ? `<span class="pill locus semponto">Feito pela Locus${a.autor || a.por ? " · " + esc(primeiroNome(a.autor || a.por)) : ""}</span>` : `<span class="pill neutro semponto">Feito fora do painel</span>`);
 
 // ---------- telas ----------
+const dataLonga = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric" });
+const tituloNoticia = (n) => `${esc(n.titulo)} <em>${esc(n.destaque || "")}</em>`;
+const cartaoNoticia = (n, cls = "") => `<a class="noticia ${cls}" href="#/noticias/${esc(n.slug)}">
+    <span class="capa"><img src="${esc(n.capa)}" alt="" loading="lazy" width="1600" height="1000"></span>
+    <span class="corpo"><span class="meta"><span class="pill locus semponto">${esc(n.categoria)}</span><span>${dataLonga(n.data)}</span></span>
+      <b class="tit">${tituloNoticia(n)}</b><span class="res">${esc(n.resumo)}</span>
+      <span class="ler">Ler matéria ${ico("seta")}</span></span></a>`;
+
 const TELAS = {
   async inicio(el) {
-    const d = await api("/api/inicio");
+    const [d, nots] = await Promise.all([api("/api/inicio"), api("/api/noticias").catch(() => ({ noticias: [] }))]);
     estado.naoLidos = d.avisos.nao_lidos;
     estado.aFazer = d.itens.filter((i) => !i.atendimento).length;
     menu();
@@ -394,7 +408,7 @@ const TELAS = {
       : !d.itens.length ? `Nenhuma das ${d.total_lojas} lojas precisa de você agora.`
       : `${plural(d.contagem.critico, "loja crítica", "lojas críticas")} e ${plural(d.contagem.atencao, "em atenção", "em atenção")} entre ${d.total_lojas}. ${andamento.length ? `${plural(andamento.length, "já está", "já estão")} em atendimento.` : "Nenhuma em atendimento ainda."}`;
     const MOSTRAR = 5;
-    el.innerHTML = `<div class="cabeca"><div><h1>${h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite"}, ${esc(primeiroNome(u.nome))}</h1>
+    el.innerHTML = `<div class="cabeca"><div><h1 class="grande">${h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite"}, <em>${esc(primeiroNome(u.nome))}.</em></h1>
         <p class="sub">${esc(frase)}</p></div>${d.total_lojas ? semaforo(d.contagem, true) : ""}</div>
       ${u.papel === "leitura" ? `<div class="alerta info" style="margin-bottom:14px"><span>Você acompanha a carteira de <b>${esc(u.carteira_de || "um gestor")}</b>. Seu acesso é de leitura: dá para ver tudo, sem alterar.</span></div>` : ""}
       <section><div class="titulo-secao"><h2>Por onde começar</h2>${fazer.length > MOSTRAR ? `<a href="#/fila">Ver as ${fazer.length} da fila ${ico("seta")}</a>` : ""}</div>
@@ -415,6 +429,8 @@ const TELAS = {
         <div class="cartao"><div class="tabela"><table class="empilha"><thead><tr><th>Gestor</th><th class="num">Lojas</th><th class="num">Críticas</th><th class="num">Em atenção</th><th class="num">Em atendimento</th></tr></thead><tbody>
         ${d.por_gestor.map((g) => `<tr class="clicavel" data-gestor="${esc(g.gestor)}"><td data-rot="Gestor"><b>${esc(g.gestor)}</b></td><td class="num" data-rot="Lojas">${g.lojas}</td><td class="num" data-rot="Críticas">${g.critico ? `<span class="pill critico semponto">${g.critico}</span>` : "0"}</td><td class="num" data-rot="Em atenção">${g.atencao ? `<span class="pill atencao semponto">${g.atencao}</span>` : "0"}</td><td class="num" data-rot="Em atendimento">${g.em_atendimento} de ${g.critico + g.atencao}</td></tr>`).join("")}
         </tbody></table></div><p class="nota">Clique num gestor para ver a fila dele.</p></div></section>` : ""}
+      ${nots.noticias.length ? `<section class="mt2"><div class="titulo-secao"><h2>Notícias do Hub</h2><a href="#/noticias">Ver todas ${ico("seta")}</a></div>
+        <div class="grade g-noticias">${nots.noticias.slice(0, 3).map((n) => cartaoNoticia(n)).join("")}</div></section>` : ""}
       <p class="nota mt2">Números do iFood até ${dataBr(d.dados_ate).replace(/\.$/, "")}. O dia de hoje entra amanhã.</p>`;
     ligarAcompanhamento(el, d.itens);
     $$("[data-gestor]", el).forEach((tr) => tr.addEventListener("click", () => (location.hash = `#/fila?gestor=${encodeURIComponent(tr.dataset.gestor)}`)));
@@ -701,7 +717,7 @@ const TELAS = {
 
     const L = window.L;
     const mapa = L.map($("#mapa-leaflet", el), { zoomControl: true, preferCanvas: true });
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+    L.tileLayer(`https://{s}.basemaps.cartocdn.com/${temaAtual() === "escuro" ? "dark_all" : "light_all"}/{z}/{x}/{y}{r}.png`, {
       maxZoom: 18, subdomains: "abcd",
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
     }).addTo(mapa);
@@ -710,7 +726,7 @@ const TELAS = {
     const raio = (l) => (metrica === "igual" ? 7 : 5 + 15 * Math.sqrt((metrica === "pedidos" ? l.pedidos / maxPed : l.faturamento / maxFat) || 0));
     const popup = (l) => `<h3>${esc(l.nome)}</h3><div class="nota">${esc(l.segmento)} · ${esc(l.cidade)}/${esc(l.uf)}${l.gestor && ehAdmin() ? " · " + esc(l.gestor) : ""}</div>
       <div style="margin-top:8px"><span class="pill ${l.nivel}">${NIVEL[l.nivel]}</span> <span class="pill neutro semponto">${esc(l.status_texto)}</span></div>
-      <div class="nota" style="margin-top:6px;color:#d6d9e2">${esc(l.motivo)}</div>
+      <div class="nota" style="margin-top:6px;color:var(--suave)">${esc(l.motivo)}</div>
       <div class="numeros"><div><span class="nota">Faturamento em ${d.dias} dias</span><b>${brl(l.faturamento)}</b>${variacao(l.variacao)}</div><div><span class="nota">Pedidos</span><b>${int(l.pedidos)}</b></div>
         <div><span class="nota">Ticket médio</span><b>${brl(l.ticket)}</b></div><div><span class="nota">Nota · cancelamento (7 dias)</span><b>${l.nota_7d ? l.nota_7d.toLocaleString("pt-BR") + " ★" : "–"} · ${pct(l.cancelamento_7d)}</b></div></div>
       <div class="acoes-pop"><a href="#/loja/${l.loja_id}">Abrir loja →</a><a href="#/cardapio/${l.loja_id}">Cardápio</a></div>`;
@@ -968,6 +984,38 @@ const TELAS = {
         catch (e) { toast(e.message, true); }
       });
     }));
+  },
+
+  async noticias(el, slug) {
+    if (slug) {
+      const n = await api(`/api/noticias/${encodeURIComponent(slug)}`);
+      definirMigalha(["Notícias", n.titulo.replace(/[,:]$/, "")], "#/noticias");
+      el.innerHTML = `<article class="materia">
+        <a class="voltar" href="#/noticias">${ico("voltar")} Todas as notícias</a>
+        <div class="meta"><span class="pill locus semponto">${esc(n.categoria)}</span><span>${dataLonga(n.data)}</span><span class="tempo">${ico("relogio")} ${n.leitura} min de leitura</span></div>
+        <h1 class="grande">${tituloNoticia(n)}</h1>
+        <p class="olho">${esc(n.resumo)}</p>
+        <figure class="capa-materia"><img src="${esc(n.capa)}" alt="" width="1600" height="1000"></figure>
+        <div class="texto">${n.corpo.map((b) => b.tipo === "h" ? `<h2>${esc(b.conteudo)}</h2>` : b.tipo === "lista" ? `<ul>${b.conteudo.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p>${esc(b.conteudo)}</p>`).join("")}
+          <p class="assinatura">${esc(n.autor)}</p></div>
+      </article>
+      ${n.outras.length ? `<section class="mt2"><div class="titulo-secao"><h2>Continue lendo</h2><a href="#/noticias">Ver todas ${ico("seta")}</a></div>
+        <div class="grade g-noticias">${n.outras.map((o) => cartaoNoticia(o)).join("")}</div></section>` : ""}`;
+      return;
+    }
+    const d = await api("/api/noticias");
+    const cat = query().get("c") || "";
+    const cats = [...new Set(d.noticias.map((n) => n.categoria))];
+    const lista = cat ? d.noticias.filter((n) => n.categoria === cat) : d.noticias;
+    const [primeira, ...resto] = lista;
+    el.innerHTML = `<header class="capa-secao">
+        <span class="selo">Notícias</span>
+        <h1 class="enorme">O que há de novo <em>no Locus Hub.</em></h1>
+        <p class="sub">Novidades do painel e orientações da equipe, em textos curtos para ler entre uma loja e outra.</p>
+        <nav class="pilulas" aria-label="Assuntos"><a href="#/noticias" class="${cat ? "" : "ativo"}">Tudo</a>${cats.map((c) => `<a href="#/noticias?c=${encodeURIComponent(c)}" class="${c === cat ? "ativo" : ""}">${esc(c)}</a>`).join("")}</nav>
+      </header>
+      ${primeira ? cartaoNoticia(primeira, "destaque") : `<div class="cartao">${vazio("Nenhuma notícia neste assunto", "Escolha outro assunto acima.")}</div>`}
+      ${resto.length ? `<div class="grade g-noticias mt2">${resto.map((n) => cartaoNoticia(n)).join("")}</div>` : ""}`;
   },
 
   async usuarios(el) {
@@ -1529,13 +1577,13 @@ Object.assign(TELAS, {
   },
 });
 
-const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp", campanhas: "Campanhas isca", vendas: "Vendas no iFood", homologacao: "Homologação iFood" });
+const NOMES = () => ({ inicio: "Início", panorama: "Visão da empresa", dashboard: nomeCarteira(), fila: "Fila de trabalho", mapa: "Mapa", avisos: "Avisos", cardapio: "Cardápio", onboarding: "Conexão com o iFood", usuarios: "Equipe", loja: "Loja", pedidos: "Pedidos do WhatsApp", campanhas: "Campanhas isca", vendas: "Vendas no iFood", homologacao: "Homologação iFood", noticias: "Notícias" });
 const ICONE_ROTA = { inicio: "inicio", pedidos: "whats", campanhas: "isca", vendas: "vendas", homologacao: "homologacao" };
 
 function menu() {
   const N = NOMES();
   const grupos = [
-    ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["pedidos", estado.pedidos, "atencao", "pedidos esperando aprovação"], ["campanhas"], ["avisos", estado.naoLidos, "", "avisos não lidos"]]],
+    ["Dia a dia", [["inicio"], ["fila", estado.aFazer, "critico", "lojas a fazer"], ["pedidos", estado.pedidos, "atencao", "pedidos esperando aprovação"], ["campanhas"], ["avisos", estado.naoLidos, "", "avisos não lidos"], ["noticias"]]],
     ["Lojas", [["dashboard"], ["vendas"], ["mapa"], ["cardapio"], ["onboarding"]]],
     ehAdmin() && ["Empresa", [["panorama"], ["usuarios"], ["homologacao"]]],
   ].filter(Boolean);
@@ -1707,6 +1755,18 @@ $("#ver-senha").addEventListener("click", (e) => {
   e.currentTarget.setAttribute("aria-label", ver ? "Esconder senha" : "Mostrar senha");
   e.currentTarget.title = ver ? "Esconder senha" : "Mostrar senha";
 });
+function aplicarTema(tema, redesenhar = false) {
+  document.documentElement.dataset.tema = tema;
+  localStorage.setItem("lh_tema", tema);
+  document.querySelector('meta[name="theme-color"]').content = tema === "escuro" ? "#1b1b1b" : "#f6f5f1";
+  const b = $("#tema"), rot = tema === "escuro" ? "Usar o tema claro" : "Usar o tema escuro";
+  b.innerHTML = ico(tema === "escuro" ? "sol" : "lua");
+  b.title = rot;
+  b.setAttribute("aria-label", rot);
+  if (redesenhar && estado.usuario) render({ manter: !location.hash.startsWith("#/mapa") });
+}
+aplicarTema(temaAtual());
+$("#tema").addEventListener("click", () => aplicarTema(temaAtual() === "escuro" ? "claro" : "escuro", true));
 $("#esqueci").addEventListener("click", () => $("#esqueci-txt").classList.toggle("hidden"));
 $("#sair").addEventListener("click", () => sair());
 $("#quem").addEventListener("click", conta);
