@@ -469,13 +469,20 @@ def conferencia_homologacao(p: ProviderVendas, merchant_id: str, inicio: date, f
     corpo = corpo_homologacao(inicio, fim, size=size)
     linhas, primeira = todas_paginas(p, merchant_id, corpo)
 
-    def do_status(s):
-        return [l for l in linhas if (l.get("groupByKey") or {}).get("value", {}).get("orderStatus") == s]
-
     def contar(ls):
         return sum(int((l.get("groupByKey") or {}).get("count") or 0) for l in ls)
 
-    conc, canc = do_status("CONCLUDED"), do_status("CANCELLED")
+    def metricas(ls):
+        c = [l for l in ls if (l.get("groupByKey") or {}).get("value", {}).get("orderStatus") == "CONCLUDED"]
+        x = [l for l in ls if (l.get("groupByKey") or {}).get("value", {}).get("orderStatus") == "CANCELLED"]
+        return {
+            "concluidos": {"pedidos": contar(c), "gmv": _soma(c, "gmv"), "gmv_sem_entrega": _soma(c, "gmvWithoutDelivery")},
+            "cancelados": {"pedidos": contar(x), "gmv": _soma(x, "gmv")},
+            "consolidado": {"pedidos": contar(ls), "gmv": _soma(ls, "gmv")},
+        }
+
+    # O assistente do iFood confere as metricas so da PRIMEIRA pagina do payload
+    # (homologado em 21/12/2026 assim; somar todas as paginas foi rejeitado).
     return {
         "merchant_id": merchant_id,
         "periodo": {"inicio": inicio.isoformat(), "fim": fim.isoformat()},
@@ -486,9 +493,8 @@ def conferencia_homologacao(p: ProviderVendas, merchant_id: str, inicio: date, f
             "registros_primeira_pagina": len(primeira.get("data") or []),
             "size": corpo["size"],
         },
-        "concluidos": {"pedidos": contar(conc), "gmv": _soma(conc, "gmv"), "gmv_sem_entrega": _soma(conc, "gmvWithoutDelivery")},
-        "cancelados": {"pedidos": contar(canc), "gmv": _soma(canc, "gmv")},
-        "consolidado": {"pedidos": contar(linhas), "gmv": _soma(linhas, "gmv")},
+        **metricas(primeira.get("data") or []),
+        "todas_paginas": metricas(linhas),
         "requisicao": corpo,
         "primeira_pagina": primeira,
     }
