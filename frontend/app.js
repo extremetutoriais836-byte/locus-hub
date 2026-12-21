@@ -389,7 +389,7 @@ const origemAviso = (a) => (a.origem === "LOCUS" ? `<span class="pill locus semp
 const dataLonga = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric" });
 const tituloNoticia = (n) => `${esc(n.titulo)} <em>${esc(n.destaque || "")}</em>`;
 const cartaoNoticia = (n, cls = "") => `<a class="noticia ${cls}" href="#/noticias/${esc(n.slug)}">
-    <span class="capa"><img src="${esc(n.capa)}" alt="" loading="lazy" width="1600" height="1000"></span>
+    <span class="capa"><img src="${esc(n.capa)}" alt="" loading="lazy" width="1536" height="1024"></span>
     <span class="corpo"><span class="meta"><span class="pill locus semponto">${esc(n.categoria)}</span><span>${dataLonga(n.data)}</span></span>
       <b class="tit">${tituloNoticia(n)}</b><span class="res">${esc(n.resumo)}</span>
       <span class="ler">Ler matéria ${ico("seta")}</span></span></a>`;
@@ -995,7 +995,7 @@ const TELAS = {
         <div class="meta"><span class="pill locus semponto">${esc(n.categoria)}</span><span>${dataLonga(n.data)}</span><span class="tempo">${ico("relogio")} ${n.leitura} min de leitura</span></div>
         <h1 class="grande">${tituloNoticia(n)}</h1>
         <p class="olho">${esc(n.resumo)}</p>
-        <figure class="capa-materia"><img src="${esc(n.capa)}" alt="" width="1600" height="1000"></figure>
+        <figure class="capa-materia"><img src="${esc(n.capa)}" alt="" width="1536" height="1024"></figure>
         <div class="texto">${n.corpo.map((b) => b.tipo === "h" ? `<h2>${esc(b.conteudo)}</h2>` : b.tipo === "lista" ? `<ul>${b.conteudo.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p>${esc(b.conteudo)}</p>`).join("")}
           <p class="assinatura">${esc(n.autor)}</p></div>
       </article>
