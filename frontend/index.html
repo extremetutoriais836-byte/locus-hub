@@ -3,18 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#1b1b1b">
+  <meta name="theme-color" content="#f6f5f1">
+  <script>try { document.documentElement.dataset.tema = localStorage.getItem("lh_tema") === "escuro" ? "escuro" : "claro"; } catch (e) {}</script>
   <title>Locus Hub</title>
   <link rel="preload" href="/static/assets/manrope-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/assets/manrope-800.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/assets/instrument-serif-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/static/assets/locus-logo.png">
-  <link rel="stylesheet" href="/static/style.css?v=8">
+  <link rel="stylesheet" href="/static/style.css?v=9">
 </head>
 <body>
   <div id="login" class="login hidden">
     <form id="login-form" class="login-card">
-      <img class="logo" src="/static/assets/locus-logo.png" alt="Locus" width="143" height="40">
-      <div><h1 style="font-size:22px">Entrar no Locus Hub</h1><p class="sub">Acompanhe as lojas iFood da Locus e saiba qual precisa de você agora.</p></div>
+      <img class="logo so-escuro" src="/static/assets/locus-logo.png" alt="Locus" width="143" height="40"><img class="logo so-claro" src="/static/assets/locus-logo-escuro.png" alt="Locus" width="143" height="40">
+      <div><h1 class="grande">Entrar no <em>Locus Hub.</em></h1><p class="sub">Acompanhe as lojas iFood da Locus e saiba qual precisa de você agora.</p></div>
       <label>E-mail<input name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
       <label>Senha<span class="senha-campo"><input name="senha" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required><button type="button" class="icone" id="ver-senha" aria-label="Mostrar senha" title="Mostrar senha"><svg class="ico" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
       <button type="submit">Entrar</button>
@@ -22,11 +24,15 @@
       <button type="button" class="link" id="esqueci">Esqueci minha senha</button>
       <p id="esqueci-txt" class="nota hidden">Peça a um administrador da Locus para criar uma senha nova para você. Ele faz isso em Equipe, no menu.</p>
     </form>
+    <aside class="login-capa" aria-hidden="true">
+      <img src="/static/assets/capas/login.jpg" alt="" width="1024" height="1536">
+      <div class="login-frase"><span class="selo">Hub · iFood</span><p>Todas as lojas, <em>num só lugar.</em></p></div>
+    </aside>
   </div>
 
   <div id="app" class="app hidden">
     <aside class="lateral" id="lateral">
-      <div><img class="logo" src="/static/assets/locus-logo.png" alt="Locus" width="121" height="34"><div class="produto">HUB · IFOOD</div></div>
+      <div><img class="logo so-escuro" src="/static/assets/locus-logo.png" alt="Locus" width="121" height="34"><img class="logo so-claro" src="/static/assets/locus-logo-escuro.png" alt="Locus" width="121" height="34"><div class="produto">HUB · IFOOD</div></div>
       <nav id="nav" aria-label="Menu principal"></nav>
       <div class="quem">
         <button type="button" id="quem" class="quem-botao" title="Minha conta e senha">
@@ -48,6 +54,7 @@
         </div>
         <div class="periodo" id="periodo" role="group" aria-label="Período"></div>
         <button type="button" class="pill atencao semponto hidden" id="demo" title="Lojas e números são fictícios até o iFood liberar a integração. Clique para saber mais.">Demonstração</button>
+        <button type="button" class="icone ajuda" id="tema"></button>
         <button type="button" class="icone ajuda" id="ajuda" title="Como ler o Locus Hub" aria-label="Como ler o Locus Hub">?</button>
       </header>
       <main id="tela" class="tela"></main>
@@ -58,6 +65,6 @@
 
   <div id="toast" class="toast hidden" role="status"></div>
   <script>window.PADRAO_API_BASE = window.PADRAO_API_BASE || "";</script>
-  <script src="/static/app.js?v=8" defer></script>
+  <script src="/static/app.js?v=9" defer></script>
 </body>
 </html>
