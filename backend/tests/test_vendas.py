@@ -50,8 +50,9 @@ def test_conferencia_homologacao_pagina_e_soma():
     assert c["paginacao"]["registros_primeira_pagina"] == 5
     assert c["paginacao"]["totalPages"] == -(-c["paginacao"]["totalItems"] // 5)
     pedidos = p.pedidos("loja-x", INI, ONTEM)
-    assert c["consolidado"]["pedidos"] == len(pedidos)
-    assert c["concluidos"]["pedidos"] + c["cancelados"]["pedidos"] == len(pedidos)
+    assert c["todas_paginas"]["consolidado"]["pedidos"] == len(pedidos)
+    assert c["consolidado"]["pedidos"] <= len(pedidos)
+    assert c["todas_paginas"]["concluidos"]["pedidos"] + c["todas_paginas"]["cancelados"]["pedidos"] == len(pedidos)
     assert c["requisicao"]["agg"]["groupBy"]["fields"][0] == "dayOfWeek"
 
 

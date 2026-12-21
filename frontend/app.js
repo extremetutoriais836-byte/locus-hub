@@ -1516,7 +1516,7 @@ Object.assign(TELAS, {
         <div class="grade g2 mt"><div class="cartao"><h2>Paginação</h2><table class="tabela"><tbody>
           ${linha("totalItems", c.paginacao.totalItems)}${linha("totalPages", c.paginacao.totalPages)}${linha("Registros na primeira página", c.paginacao.registros_primeira_pagina)}</tbody></table>
           <p class="nota">Consulta com ${c.paginacao.size} registros por página.</p></div>
-        <div class="cartao"><h2>Métricas</h2><table class="tabela"><tbody>
+        <div class="cartao"><h2>Métricas</h2><p class="nota">Só da primeira página da resposta, que é o que o assistente do iFood confere.</p><table class="tabela"><tbody>
           ${linha("Pedidos concluídos", c.concluidos.pedidos)}${linha("GMV dos concluídos", brl(c.concluidos.gmv), n2(c.concluidos.gmv))}${linha("GMV sem entrega dos concluídos", brl(c.concluidos.gmv_sem_entrega), n2(c.concluidos.gmv_sem_entrega))}
           ${linha("Pedidos cancelados", c.cancelados.pedidos)}${linha("GMV dos cancelados", brl(c.cancelados.gmv), n2(c.cancelados.gmv))}
           ${linha("GMV total (consolidado)", brl(c.consolidado.gmv), n2(c.consolidado.gmv))}${linha("Total de pedidos (consolidado)", c.consolidado.pedidos)}</tbody></table></div></div>
