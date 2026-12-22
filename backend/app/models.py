@@ -95,6 +95,9 @@ class Categoria(Base):
     ordem: Mapped[int] = mapped_column(Integer, default=0)
 
 
+REMOVIDO = "REMOVIDO"  # item que saiu do iFood mas tem histórico no Hub
+
+
 class Item(Base):
     """Copia local do item do iFood.
 

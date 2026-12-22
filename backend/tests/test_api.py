@@ -190,3 +190,36 @@ def test_trocar_a_propria_senha(client, leitura):
     assert client.post("/api/auth/senha", headers=leitura, json={"atual": "locus2026", "nova": "outrasenha1"}).status_code == 200
     assert client.post("/api/auth/login", json={"email": "karolaine@locus.local", "senha": "outrasenha1"}).status_code == 200
     assert client.post("/api/auth/senha", headers=leitura, json={"atual": "outrasenha1", "nova": "locus2026"}).status_code == 200
+
+
+def test_sync_nao_quebra_com_item_que_sumiu_do_ifood(client, gestor):
+    from datetime import timedelta
+
+    from sqlalchemy import delete, select
+
+    from app.db import SessionLocal
+    from app.models import Item, Loja, MockCatalogoRemoto, agora
+
+    loja = next(l for l in client.get("/api/lojas", headers=gestor).json() if l["status_conexao"] == "conectada")
+    cat = client.get(f"/api/lojas/{loja['id']}/cardapio", headers=gestor).json()
+    item = cat["categorias"][0]["itens"][0]
+    # alteracao pelo Hub (gera Mutacao ligada ao item) e depois o item some do iFood
+    assert client.patch(f"/api/itens/{item['id']}", json={"preco": 31.5}, headers=gestor).status_code == 200
+    with SessionLocal() as db:
+        it = db.get(Item, item["id"])
+        merchant = db.get(Loja, loja["id"]).merchant_id
+        db.execute(delete(MockCatalogoRemoto).where(MockCatalogoRemoto.merchant_id == merchant, MockCatalogoRemoto.ifood_id == it.ifood_id))
+        db.commit()
+    # recem-alterado: o iFood pode estar atrasado, o item continua na tela
+    assert client.post(f"/api/lojas/{loja['id']}/sync", headers=gestor).status_code == 200
+    nomes = [i["id"] for c in client.get(f"/api/lojas/{loja['id']}/cardapio", headers=gestor).json()["categorias"] for i in c["itens"]]
+    assert item["id"] in nomes
+    # depois de um tempo, sai da tela sem apagar o historico (antes dava erro 500)
+    with SessionLocal() as db:
+        db.get(Item, item["id"]).atualizado_em = agora() - timedelta(hours=1)
+        db.commit()
+    assert client.post(f"/api/lojas/{loja['id']}/sync", headers=gestor).status_code == 200
+    nomes = [i["id"] for c in client.get(f"/api/lojas/{loja['id']}/cardapio", headers=gestor).json()["categorias"] for i in c["itens"]]
+    assert item["id"] not in nomes
+    with SessionLocal() as db:
+        assert db.scalar(select(Item.status).where(Item.id == item["id"])) == "REMOVIDO"

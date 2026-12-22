@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .ifood.client import CatalogoProvider, ErroIfood, provider_catalogo
 from .ifood.payload import extrair_resumo
-from .models import Aviso, Categoria, Item, Loja, Mutacao, Snapshot, SyncExecucao, agora
+from .models import REMOVIDO, Aviso, CampanhaItem, Categoria, Item, Loja, Mutacao, Snapshot, SyncExecucao, agora
 
 log = logging.getLogger("locus_hub")
 JANELA_AUTORIA = timedelta(hours=6)
@@ -119,8 +119,21 @@ def sincronizar_loja(db: Session, loja: Loja, provider: CatalogoProvider | None 
             item.raw = r
             item.categoria_id = cat.id
             item.atualizado_em = agora()
+    # O iFood demora alguns segundos para listar um item recém-criado ou alterado: não apaga
+    # o que mexemos há pouco. Item com histórico (alterações, campanhas) não pode ser apagado
+    # sem perder a auditoria; fica marcado como REMOVIDO e some das telas.
+    recente = agora() - timedelta(minutes=15)
     for ifood_id, item in itens.items():
-        if ifood_id not in novo:
+        if ifood_id in novo:
+            continue
+        if item.atualizado_em and item.atualizado_em > recente:
+            continue
+        usado = db.scalar(select(Mutacao.id).where(Mutacao.item_id == item.id).limit(1)) or db.scalar(
+            select(CampanhaItem.id).where(CampanhaItem.item_id == item.id).limit(1)
+        )
+        if usado:
+            item.status = REMOVIDO
+        else:
             db.delete(item)
 
     status = provider.status_loja(loja.merchant_id)
