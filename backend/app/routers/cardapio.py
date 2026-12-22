@@ -23,7 +23,7 @@ from ..ifood.payload import (
     CONTEXTOS, DIAS, ItemInvalido, PayloadIncompleto, montar_item_novo, montar_put_canais_horario, montar_put_item,
     montar_put_novo_grupo, montar_put_opcao,
 )
-from ..models import Categoria, Item, Loja, Mutacao, Usuario, agora
+from ..models import REMOVIDO, Categoria, Item, Loja, Mutacao, Usuario, agora
 from ..security import qualquer_papel, quem_edita
 
 router = APIRouter(prefix="/api", tags=["cardapio"])
@@ -81,7 +81,7 @@ def item_out(i: Item) -> dict:
 def cardapio(loja_id: int, db: Session = Depends(get_db), u: Usuario = Depends(qualquer_papel)):
     loja = loja_ou_404(db, u, loja_id)
     cats = db.scalars(select(Categoria).where(Categoria.loja_id == loja.id).order_by(Categoria.ordem, Categoria.nome)).all()
-    itens = db.scalars(select(Item).where(Item.loja_id == loja.id).order_by(Item.nome)).all()
+    itens = db.scalars(select(Item).where(Item.loja_id == loja.id, Item.status != REMOVIDO).order_by(Item.nome)).all()
     por_cat: dict[int, list] = defaultdict(list)
     for i in itens:
         por_cat[i.categoria_id].append(item_out(i))

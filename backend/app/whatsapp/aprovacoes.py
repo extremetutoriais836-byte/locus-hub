@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import engine
 from ..escopo import escopo_lojas
-from ..models import ContatoWhatsapp, GrupoWhatsapp, Item, Loja, Solicitacao, Usuario, agora
+from ..models import REMOVIDO, ContatoWhatsapp, GrupoWhatsapp, Item, Loja, Solicitacao, Usuario, agora
 from .enviar import enviar
 from ..campanhas.entender import LojaRef
 from ..campanhas.entender import entender as entender_campanha
@@ -84,7 +84,7 @@ def gestores_da_loja(db: Session, loja: Loja) -> list[tuple[Usuario, str]]:
 # ---------- entrada ----------
 
 def registrar_pedido(db: Session, loja: Loja, texto: str, autor_nome: str = "", autor_telefone: str = "", grupo_id: str = "") -> Solicitacao | None:
-    itens = db.scalars(select(Item).where(Item.loja_id == loja.id)).all()
+    itens = db.scalars(select(Item).where(Item.loja_id == loja.id, Item.status != REMOVIDO)).all()
     refs = [ItemRef(i.id, i.nome, i.preco, i.status) for i in itens]
     camp = entender_campanha(texto, [LojaRef(loja.id, loja.nome)], lambda _: refs, LojaRef(loja.id, loja.nome))
     if camp.tipo == "limite":

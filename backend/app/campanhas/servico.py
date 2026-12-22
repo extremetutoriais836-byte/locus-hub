@@ -20,7 +20,7 @@ from ..config import settings
 from ..db import engine
 from ..escopo import escopo_lojas
 from ..ifood.client import CatalogoProvider, ErroIfood, provider_catalogo
-from ..models import Aviso, Campanha, CampanhaItem, ContatoWhatsapp, Item, Loja, Mutacao, Usuario, agora
+from ..models import REMOVIDO, Aviso, Campanha, CampanhaItem, ContatoWhatsapp, Item, Loja, Mutacao, Usuario, agora
 from ..whatsapp.enviar import enviar
 from ..whatsapp.interpretar import ItemRef
 from .entender import LojaRef, Pedido, entender
@@ -249,7 +249,7 @@ def lojas_ref(db: Session, u: Usuario) -> list[LojaRef]:
 
 def _itens_ref(db: Session):
     def f(loja_id: int) -> list[ItemRef]:
-        return [ItemRef(i.id, i.nome, i.preco, i.status) for i in db.scalars(select(Item).where(Item.loja_id == loja_id))]
+        return [ItemRef(i.id, i.nome, i.preco, i.status) for i in db.scalars(select(Item).where(Item.loja_id == loja_id, Item.status != REMOVIDO))]
     return f
 
 
