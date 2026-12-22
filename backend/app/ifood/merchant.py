@@ -19,6 +19,7 @@ from __future__ import annotations
 import copy
 import re
 import uuid
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -186,7 +187,16 @@ class IfoodMerchant:
         return self.base._req("POST", self._url(merchant_id, "/interruptions"), json=corpo, tentativas=1) or corpo
 
     def remover_pausa(self, merchant_id: str, pausa_id: str) -> None:
-        self.base._req("DELETE", self._url(merchant_id, f"/interruptions/{pausa_id}"))
+        # O iFood recusa remover uma pausa criada há poucos segundos (409 RecentlyCreatedInterruption).
+        # Esperamos e tentamos de novo algumas vezes antes de devolver o erro.
+        for n in range(4):
+            try:
+                self.base._req("DELETE", self._url(merchant_id, f"/interruptions/{pausa_id}"))
+                return
+            except ErroIfood as e:
+                if (e.codigo or "").upper() != "RECENTLYCREATEDINTERRUPTION" or n == 3:
+                    raise
+                time.sleep(2)
 
     def ler_horarios(self, merchant_id: str) -> list[dict[str, Any]]:
         d = self.base._req("GET", self._url(merchant_id, "/opening-hours")) or []
@@ -221,6 +231,7 @@ def provider_merchant(db: Session):
 
 MENSAGENS = {
     "INTERRUPTIONOVERLAP": "Já existe uma pausa nesse horário. Remova a pausa atual ou escolha outro horário.",
+    "RECENTLYCREATEDINTERRUPTION": "O iFood só deixa remover a pausa alguns segundos depois de criada. Espere um pouco e clique de novo.",
 }
 POR_STATUS = {
     400: "O iFood recusou os horários",

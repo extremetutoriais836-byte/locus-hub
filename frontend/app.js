@@ -1188,12 +1188,20 @@ const STATUS_OP = { aberta: "Aberta", fechada_expediente: "Fechada (fora do hor�
 const DIA_PT = { MONDAY: "Segunda", TUESDAY: "Terça", WEDNESDAY: "Quarta", THURSDAY: "Quinta", FRIDAY: "Sexta", SATURDAY: "Sábado", SUNDAY: "Domingo" };
 const hhmm = (iso) => comoData(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+// O iFood leva alguns segundos para listar uma pausa recém-criada ou tirar uma recém-removida.
+// Guardamos o que foi feito nesta tela para a lista não "desfazer" a ação enquanto isso.
+const pausasRecentes = { criadas: new Map(), removidas: new Set() };
+
 async function carregarOperacao(l, editavel) {
   const caixa = $("#operacao");
   if (!caixa) return;
   let op;
   try { op = await api(`/api/lojas/${l.id}/operacao`, { semCache: true }); }
   catch (e) { caixa.querySelector(".esqueleto")?.replaceWith(Object.assign(document.createElement("p"), { className: "nota", textContent: e.message })); return; }
+  for (const [id, { p, t }] of pausasRecentes.criadas) {
+    if (Date.now() - t < 60000 && !op.pausas.some((x) => x.id === id)) op.pausas.push(p);
+  }
+  op.pausas = op.pausas.filter((p) => !pausasRecentes.removidas.has(p.id));
   const porDia = Object.keys(DIA_PT).map((d) => [d, op.horarios.filter((h) => h.dia === d)]);
   caixa.innerHTML = `<div class="topo-cartao"><h2>Operação no iFood</h2><div class="filtros"><button class="sec" id="op-detalhe">Dados no iFood</button>${editavel ? `<button class="sec" id="op-pausar">Pausar a loja</button><button class="sec" id="op-horarios">Editar horários</button>` : ""}</div></div>
     <p class="sec-txt">Situação agora no iFood: <b>${esc(STATUS_OP[op.status] || op.status)}</b>${op.status_detalhe ? ` · ${esc(op.status_detalhe)}` : ""}</p>
@@ -1216,7 +1224,7 @@ async function carregarOperacao(l, editavel) {
   $("#op-horarios", caixa)?.addEventListener("click", () => modalHorarios(l, op.horarios, editavel));
   caixa.querySelectorAll("[data-remover-pausa]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;
-    try { await api(`/api/lojas/${l.id}/pausas/${encodeURIComponent(b.dataset.removerPausa)}`, { method: "DELETE" }); toast("Pausa removida. A loja volta a receber pedidos no horário dela."); carregarOperacao(l, editavel); }
+    try { await api(`/api/lojas/${l.id}/pausas/${encodeURIComponent(b.dataset.removerPausa)}`, { method: "DELETE" }); pausasRecentes.removidas.add(b.dataset.removerPausa); toast("Pausa removida. A loja volta a receber pedidos no horário dela."); carregarOperacao(l, editavel); }
     catch (e) { toast(e.message, true); b.disabled = false; }
   }));
 }
@@ -1230,7 +1238,7 @@ function modalPausa(l, editavel) {
     const motivo = $("#pausa-motivo").value.trim();
     if (!motivo) return erroModal("Escreva o motivo da pausa.");
     e.currentTarget.disabled = true;
-    try { const p = await api(`/api/lojas/${l.id}/pausas`, { method: "POST", body: { motivo, minutos: Number($("#pausa-min").value) } }); fecharModal(); toast(`Loja pausada no iFood até ${hhmm(p.fim)}.`); carregarOperacao(l, editavel); }
+    try { const p = await api(`/api/lojas/${l.id}/pausas`, { method: "POST", body: { motivo, minutos: Number($("#pausa-min").value) } }); pausasRecentes.criadas.set(p.id, { p, t: Date.now() }); fecharModal(); toast(`Loja pausada no iFood até ${hhmm(p.fim)}.`); carregarOperacao(l, editavel); }
     catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
   });
 }
@@ -1374,6 +1382,8 @@ function novaCategoria(lojaId) {
 
 function novoItem(lojaId, categorias, categoriaId) {
   if (!categorias.length) return novaCategoria(lojaId);
+  // Sem categoria escolhida, vem marcada a criada por último (a que a pessoa acabou de criar).
+  categoriaId = categoriaId || Math.max(...categorias.map((c) => c.id));
   modal(`<h2>Novo item</h2>
     <label>Categoria<select id="it-cat">${categorias.map((c) => `<option value="${c.id}" ${String(c.id) === String(categoriaId) ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></label>
     <label>Nome<input id="it-nome" maxlength="100" placeholder="Ex.: X-Burger da casa"></label>${contador("it-nome", 100)}

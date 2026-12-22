@@ -188,3 +188,30 @@ def test_ifood_cria_categoria_dentro_do_catalogo():
     assert chamadas == [("GET", "/catalog/v2.0/merchants/m1/catalogs"),
                         ("POST", "/catalog/v2.0/merchants/m1/catalogs/cat9/categories")]
     cli._token_cache.token = None
+
+
+def test_remover_pausa_recem_criada_espera_o_ifood(monkeypatch):
+    respostas = [409, 409, 204]
+    chamadas = []
+
+    def h(req: httpx.Request):
+        if req.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"accessToken": "t", "expiresIn": 10800})
+        chamadas.append(req.method)
+        st = respostas.pop(0)
+        if st == 409:
+            return httpx.Response(409, json={"error": {"code": "RecentlyCreatedInterruption", "message": "recently created"}})
+        return httpx.Response(204)
+
+    from app.ifood import client as cli
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    cli._token_cache.token = None
+    im = m.IfoodMerchant(IfoodCatalogo(httpx.Client(base_url=cli.BASE_URL, transport=httpx.MockTransport(h))))
+    im.remover_pausa("m1", "p1")
+    assert chamadas == ["DELETE", "DELETE", "DELETE"]
+    # se continuar recusando, a mensagem explica o que fazer
+    respostas[:] = [409] * 4
+    with pytest.raises(ErroIfood) as e:
+        im.remover_pausa("m1", "p1")
+    assert "alguns segundos" in m.mensagem(e.value)
+    cli._token_cache.token = None
