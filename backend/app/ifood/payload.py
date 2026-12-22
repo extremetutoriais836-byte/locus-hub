@@ -166,6 +166,39 @@ def validar_canais(canais: list[dict] | None) -> list[dict]:
     return mods
 
 
+def _montar_grupo(g: dict, produtos: list, grupos: list, opcoes: list, refs: list) -> None:
+    """Valida um grupo de complementos e acrescenta grupo, opcoes e produtos das opcoes (UUID v4 novos)."""
+    gnome = _texto(g.get("nome", ""), "o nome do grupo de complementos", LIMITE_TITULO)
+    ops = [o for o in g.get("opcoes") or [] if (o.get("nome") or "").strip()]
+    if not ops:
+        raise ItemInvalido(f"O grupo “{gnome}” precisa de pelo menos uma opção.")
+    try:
+        mn, mx = int(g.get("min", 0)), int(g.get("max", 1))
+    except (TypeError, ValueError):
+        raise ItemInvalido(f"Mínimo e máximo do grupo “{gnome}” precisam ser números.")
+    if mn < 0 or mx < 1 or mn > mx:
+        raise ItemInvalido(f"No grupo “{gnome}”, o mínimo precisa ser menor ou igual ao máximo, e o máximo pelo menos 1.")
+    if mn > len(ops):
+        raise ItemInvalido(f"No grupo “{gnome}”, o mínimo ({mn}) é maior que o número de opções ({len(ops)}).")
+    gid = novo_id()
+    ids_op = []
+    for o in ops:
+        onome = _texto(o.get("nome", ""), "o nome da opção", LIMITE_TITULO)
+        opid, oprod = novo_id(), novo_id()
+        ost = o.get("status") or "AVAILABLE"
+        if ost not in ("AVAILABLE", "UNAVAILABLE"):
+            raise ItemInvalido(f"Situação de “{onome}” deve ser à venda ou pausado.")
+        oproduto = {"id": oprod, "name": onome, "externalCode": codigo_externo(onome)}
+        if o.get("imagem"):
+            oproduto["imagePath"] = o["imagem"]
+        produtos.append(oproduto)
+        opcoes.append({"id": opid, "productId": oprod, "status": ost,
+                       "price": {"value": _preco(o.get("preco", 0), f"O preço de “{onome}”", zero_ok=True)}})
+        ids_op.append(opid)
+    grupos.append({"id": gid, "name": gnome, "status": "AVAILABLE", "optionGroupType": "DEFAULT", "optionIds": ids_op})
+    refs.append({"id": gid, "min": mn, "max": mx})
+
+
 def montar_item_novo(
     *, categoria_id: str, nome: str, descricao: str = "", preco, codigo: str | None = None,
     complementos: list[dict] | None = None, canais: list[dict] | None = None, horarios: list[dict] | None = None,
@@ -188,35 +221,7 @@ def montar_item_novo(
         produto["imagePath"] = imagem
     produtos, grupos, opcoes, refs = [produto], [], [], []
     for g in complementos or []:
-        gnome = _texto(g.get("nome", ""), "o nome do grupo de complementos", LIMITE_TITULO)
-        ops = [o for o in g.get("opcoes") or [] if (o.get("nome") or "").strip()]
-        if not ops:
-            raise ItemInvalido(f"O grupo “{gnome}” precisa de pelo menos uma opção.")
-        try:
-            mn, mx = int(g.get("min", 0)), int(g.get("max", 1))
-        except (TypeError, ValueError):
-            raise ItemInvalido(f"Mínimo e máximo do grupo “{gnome}” precisam ser números.")
-        if mn < 0 or mx < 1 or mn > mx:
-            raise ItemInvalido(f"No grupo “{gnome}”, o mínimo precisa ser menor ou igual ao máximo, e o máximo pelo menos 1.")
-        if mn > len(ops):
-            raise ItemInvalido(f"No grupo “{gnome}”, o mínimo ({mn}) é maior que o número de opções ({len(ops)}).")
-        gid = novo_id()
-        ids_op = []
-        for o in ops:
-            onome = _texto(o.get("nome", ""), "o nome da opção", LIMITE_TITULO)
-            opid, oprod = novo_id(), novo_id()
-            ost = o.get("status") or "AVAILABLE"
-            if ost not in ("AVAILABLE", "UNAVAILABLE"):
-                raise ItemInvalido(f"Situação de “{onome}” deve ser à venda ou pausado.")
-            oproduto = {"id": oprod, "name": onome, "externalCode": codigo_externo(onome)}
-            if o.get("imagem"):
-                oproduto["imagePath"] = o["imagem"]
-            produtos.append(oproduto)
-            opcoes.append({"id": opid, "productId": oprod, "status": ost,
-                           "price": {"value": _preco(o.get("preco", 0), f"O preço de “{onome}”", zero_ok=True)}})
-            ids_op.append(opid)
-        grupos.append({"id": gid, "name": gnome, "status": "AVAILABLE", "optionGroupType": "DEFAULT", "optionIds": ids_op})
-        refs.append({"id": gid, "min": mn, "max": mx})
+        _montar_grupo(g, produtos, grupos, opcoes, refs)
     if refs:
         produto["optionGroups"] = refs
     item: dict[str, Any] = {
@@ -249,4 +254,15 @@ def montar_put_canais_horario(raw: dict[str, Any], *, canais: list[dict] | None,
             item["shifts"] = shifts
         else:
             item.pop("shifts", None)
+    return payload
+
+
+def montar_put_novo_grupo(raw: dict[str, Any], grupo: dict) -> dict[str, Any]:
+    """PUT do item existente acrescentando UM grupo de complementos; o resto segue intacto."""
+    validar_raw(raw)
+    payload = copy.deepcopy(raw)
+    refs: list = []
+    _montar_grupo(grupo, payload["products"], payload["optionGroups"], payload["options"], refs)
+    principal = _produto_principal(payload)
+    principal["optionGroups"] = list(principal.get("optionGroups") or []) + refs
     return payload

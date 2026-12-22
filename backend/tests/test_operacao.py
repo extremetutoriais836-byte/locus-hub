@@ -154,3 +154,17 @@ def test_ifood_catalogo_fotos_e_opcoes_nos_endpoints_oficiais():
                                         "/catalog/v2.0/merchants/m1/options/status"]
     assert '"optionId":"op1"' in chamadas[1][2].replace(" ", "") and '"value":7.0' in chamadas[1][2].replace(" ", "")
     cli._token_cache.token = None
+
+
+def test_novo_grupo_em_item_existente(client, gestor):
+    loja = _loja(client, gestor)
+    base = f"/api/lojas/{loja['id']}"
+    cat = client.post(f"{base}/categorias", json={"nome": "Grupo depois"}, headers=gestor).json()
+    it = client.post(f"{base}/itens", json={"categoria_id": cat["id"], "nome": "Item sem grupo", "preco": 10}, headers=gestor).json()
+    assert it["complementos"] == []
+    g = {"nome": "Extras", "min": 0, "max": 2, "opcoes": [{"nome": "Ovo", "preco": 2, "imagem": "mock/a.jpg"}, {"nome": "Cebola", "preco": 1}]}
+    r = client.post(f"/api/itens/{it['id']}/grupos", json=g, headers=gestor)
+    assert r.status_code == 200, r.text
+    assert [o["nome"] for o in r.json()["complementos"][0]["itens"]] == ["Ovo", "Cebola"]
+    assert r.json()["complementos"][0]["itens"][0]["tem_foto"]
+    assert client.post(f"/api/itens/{it['id']}/grupos", json={**g, "min": 5}, headers=gestor).status_code == 422

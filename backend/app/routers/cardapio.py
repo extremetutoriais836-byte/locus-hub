@@ -21,7 +21,7 @@ from ..escopo import item_ou_404, loja_ou_404
 from ..ifood.client import ErroIfood, provider_catalogo
 from ..ifood.payload import (
     CONTEXTOS, DIAS, ItemInvalido, PayloadIncompleto, montar_item_novo, montar_put_canais_horario, montar_put_item,
-    montar_put_opcao,
+    montar_put_novo_grupo, montar_put_opcao,
 )
 from ..models import Categoria, Item, Loja, Mutacao, Usuario, agora
 from ..security import qualquer_papel, quem_edita
@@ -507,6 +507,31 @@ def editar_opcao(item_id: int, option_id: str, dados: OpcaoPatch, db: Session = 
             if dados.status is not None:
                 o["status"] = dados.status
     item.raw = novo
+    item.atualizado_em = agora()
+    m.estado = "ok"
+    db.commit()
+    return item_out(item)
+
+
+@router.post("/itens/{item_id}/grupos")
+def novo_grupo(item_id: int, dados: GrupoIn, db: Session = Depends(get_db), u: Usuario = Depends(quem_edita)):
+    """Acrescenta um grupo de complementos (com fotos e situacao das opcoes) a um item que ja existe."""
+    item = item_ou_404(db, u, item_id)
+    loja = _loja_editavel(db, u, item.loja_id)
+    try:
+        payload = montar_put_novo_grupo(item.raw or {}, dados.model_dump())
+    except ItemInvalido as e:
+        raise HTTPException(422, str(e))
+    except PayloadIncompleto as e:
+        raise HTTPException(409, str(e))
+    m = Mutacao(loja_id=item.loja_id, item_id=item.id, usuario_id=u.id, campo="complemento", antes="", depois=f"novo grupo {dados.nome}"[:2000])
+    db.add(m)
+    db.commit()
+    try:
+        provider_catalogo(db).put_item(loja.merchant_id, payload)
+    except ErroIfood as e:
+        _falhou(db, [m], e, {})
+    item.raw = payload
     item.atualizado_em = agora()
     m.estado = "ok"
     db.commit()

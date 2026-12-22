@@ -1289,7 +1289,9 @@ function fotoEComplementos(item) {
       <input type="file" id="fc-foto" accept="image/jpeg,image/png"><button class="sec" id="fc-foto-salvar">Trocar foto no iFood</button></div></fieldset>
     <fieldset class="bloco-form"><legend>Complementos</legend>${opcoes.length ? opcoes.map((o) => `<div class="linha-opcao-ed" data-op="${esc(o.id)}">
       ${o.foto ? `<img class="mini-foto" src="${esc(o.foto)}" alt="">` : ""}<div><b>${esc(o.nome)}</b><div class="sec-txt">${esc(o.grupo)} · + ${brl(o.preco)} · ${o.status === "AVAILABLE" ? "Ativo" : "Pausado"}${o.tem_foto ? " · com foto" : ""}</div></div>
-      <button class="sec" data-editar-op>Editar</button></div>`).join("") : '<p class="nota">Este item não tem complementos.</p>'}</fieldset>
+      <button class="sec" data-editar-op>Editar</button></div>`).join("") : '<p class="nota">Este item não tem complementos.</p>'}
+      <div data-grupos></div><button type="button" class="sec" data-add-grupo>+ Grupo de complementos</button>
+      <button class="hidden" id="fc-grupo-salvar">Criar grupo no iFood</button></fieldset>
     <p class="erro hidden" data-erro role="alert"></p><div class="acoes"><button class="sec" data-fechar>Fechar</button></div>`);
   $(".modal").classList.add("modal-largo");
   $("#fc-foto-salvar").addEventListener("click", async (e) => {
@@ -1303,6 +1305,26 @@ function fotoEComplementos(item) {
     } catch (err) { erroModal(err.message); b.disabled = false; b.textContent = "Trocar foto no iFood"; }
   });
   $$("[data-editar-op]").forEach((b) => b.addEventListener("click", () => editarOpcao(item, opcoes.find((o) => o.id === b.closest("[data-op]").dataset.op))));
+  const f = $(".modal");
+  ligarGrupos(f);
+  f.addEventListener("click", (e) => { if (e.target.closest("[data-add-grupo]")) { $("#fc-grupo-salvar").classList.remove("hidden"); e.target.closest("[data-add-grupo]").classList.add("hidden"); } });
+  $("#fc-grupo-salvar").addEventListener("click", async (e) => {
+    const g = lerGrupos(f)[0];
+    if (!g) return erroModal("Preencha o grupo de complementos.");
+    const problema = validarItemTela({ nome: "x", descricao: "", preco: 1, complementos: [g] });
+    if (problema) return erroModal(problema);
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      for (const o of g.opcoes) {
+        if (o._arquivo) { b.textContent = `Enviando foto de ${o.nome}…`; o.imagem = (await subirFoto(lojaId, o._arquivo)).imagem; }
+        delete o._arquivo;
+      }
+      b.textContent = "Criando no iFood…";
+      const novo = await api(`/api/itens/${item.id}/grupos`, { method: "POST", body: g });
+      estado.itensCardapio.set(String(item.id), novo);
+      fecharModal(); toast(`Grupo “${g.nome}” criado no iFood com ${plural(g.opcoes.length, "complemento", "complementos")}.`); render({ manter: true });
+    } catch (err) { erroModal(err.message); b.disabled = false; b.textContent = "Criar grupo no iFood"; }
+  });
 }
 
 function editarOpcao(item, o) {
