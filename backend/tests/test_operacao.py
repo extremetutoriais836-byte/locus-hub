@@ -84,3 +84,87 @@ def test_ifood_merchant_chama_endpoints_oficiais(monkeypatch):
     im.remover_pausa("m1", "p1")
     assert chamadas[-1][:2] == ("DELETE", "/merchant/v1.0/merchants/m1/interruptions/p1")
     cli._token_cache.token = None
+
+
+PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+
+def test_cenarios_do_catalogo_foto_e_complemento(client, gestor):
+    loja = _loja(client, gestor)
+    base = f"/api/lojas/{loja['id']}"
+    cat = client.post(f"{base}/categorias", json={"nome": "Teste Homologação"}, headers=gestor).json()
+    assert client.post(f"{base}/imagens", json={"imagem": "data:image/gif;base64," + "A" * 40}, headers=gestor).status_code == 422
+    r = client.post(f"{base}/imagens", json={"imagem": PNG}, headers=gestor)
+    assert r.status_code == 201, r.text
+    foto = r.json()["imagem"]
+    corpo = {"categoria_id": cat["id"], "nome": "Produto Teste", "preco": 20, "status": "AVAILABLE", "imagem": foto,
+             "complementos": [{"nome": "Adicionais", "min": 0, "max": 2, "opcoes": [
+                 {"nome": "Bacon", "preco": 4, "status": "AVAILABLE", "imagem": foto},
+                 {"nome": "Queijo", "preco": 3, "status": "AVAILABLE", "imagem": foto}]}]}
+    it = client.post(f"{base}/itens", json=corpo, headers=gestor).json()
+    assert it["tem_foto"] and [o["nome"] for o in it["complementos"][0]["itens"]] == ["Bacon", "Queijo"]
+    assert all(o["tem_foto"] for o in it["complementos"][0]["itens"])
+    segundo = it["complementos"][0]["itens"][1]["id"]
+    # cenario 3: nome, foto, preco e pausa do complemento
+    r = client.patch(f"/api/itens/{it['id']}/opcoes/{segundo}", json={"nome": "Queijo extra", "imagem": "mock/x/nova.jpg", "preco": 5.5, "status": "UNAVAILABLE"}, headers=gestor)
+    assert r.status_code == 200, r.text
+    op = r.json()["complementos"][0]["itens"][1]
+    assert (op["nome"], op["preco"], op["status"]) == ("Queijo extra", 5.5, "UNAVAILABLE")
+    assert r.json()["complementos"][0]["itens"][0]["nome"] == "Bacon"  # o outro complemento segue intacto
+    from sqlalchemy import select
+    from app.db import SessionLocal
+    from app.models import MockCatalogoRemoto
+    remoto = SessionLocal().scalar(select(MockCatalogoRemoto).where(MockCatalogoRemoto.ifood_id == it["ifood_id"])).payload
+    rop = next(o for o in remoto["options"] if o["id"] == segundo)
+    assert rop["price"]["value"] == 5.5 and rop["status"] == "UNAVAILABLE"
+    assert next(p for p in remoto["products"] if p["id"] == rop["productId"])["imagePath"] == "mock/x/nova.jpg"
+    # item: nova foto pelo PUT preservando complementos
+    r = client.patch(f"/api/itens/{it['id']}", json={"imagem": "mock/x/item2.jpg", "nome": "Produto Teste 2"}, headers=gestor)
+    assert r.status_code == 200 and r.json()["nome"] == "Produto Teste 2" and len(r.json()["complementos"][0]["itens"]) == 2
+    assert client.patch(f"/api/itens/{it['id']}/opcoes/nao-existe", json={"preco": 1}, headers=gestor).status_code == 404
+
+
+def test_detalhe_da_loja_e_app(client, gestor, admin):
+    loja = _loja(client, gestor)
+    d = client.get(f"/api/lojas/{loja['id']}/ifood-detalhe", headers=gestor).json()
+    assert d["nome"] == loja["nome"] and d["operacoes"][0]["nome"] == "Entrega"
+    assert client.get("/api/homologacao/app", headers=gestor).status_code == 403
+    a = client.get("/api/homologacao/app", headers=admin).json()
+    assert set(a) == {"client_id", "catalogo"}
+
+
+def test_ifood_catalogo_fotos_e_opcoes_nos_endpoints_oficiais():
+    chamadas = []
+
+    def h(req: httpx.Request):
+        if req.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"accessToken": "t", "expiresIn": 10800})
+        chamadas.append((req.method, req.url.path, req.content.decode()))
+        if req.url.path.endswith("/image/upload"):
+            return httpx.Response(200, json={"imagePath": "m1/202612221200_abc.jpg"})
+        return httpx.Response(200, json={})
+
+    from app.ifood import client as cli
+    cli._token_cache.token = None
+    c = IfoodCatalogo(httpx.Client(base_url=cli.BASE_URL, transport=httpx.MockTransport(h)))
+    assert c.enviar_imagem("m1", PNG) == "m1/202612221200_abc.jpg"
+    c.atualizar_preco_opcao("m1", "op1", 7)
+    c.atualizar_status_opcao("m1", "op1", "UNAVAILABLE")
+    assert [x[1] for x in chamadas] == ["/catalog/v2.0/merchants/m1/image/upload", "/catalog/v2.0/merchants/m1/options/price",
+                                        "/catalog/v2.0/merchants/m1/options/status"]
+    assert '"optionId":"op1"' in chamadas[1][2].replace(" ", "") and '"value":7.0' in chamadas[1][2].replace(" ", "")
+    cli._token_cache.token = None
+
+
+def test_novo_grupo_em_item_existente(client, gestor):
+    loja = _loja(client, gestor)
+    base = f"/api/lojas/{loja['id']}"
+    cat = client.post(f"{base}/categorias", json={"nome": "Grupo depois"}, headers=gestor).json()
+    it = client.post(f"{base}/itens", json={"categoria_id": cat["id"], "nome": "Item sem grupo", "preco": 10}, headers=gestor).json()
+    assert it["complementos"] == []
+    g = {"nome": "Extras", "min": 0, "max": 2, "opcoes": [{"nome": "Ovo", "preco": 2, "imagem": "mock/a.jpg"}, {"nome": "Cebola", "preco": 1}]}
+    r = client.post(f"/api/itens/{it['id']}/grupos", json=g, headers=gestor)
+    assert r.status_code == 200, r.text
+    assert [o["nome"] for o in r.json()["complementos"][0]["itens"]] == ["Ovo", "Cebola"]
+    assert r.json()["complementos"][0]["itens"][0]["tem_foto"]
+    assert client.post(f"/api/itens/{it['id']}/grupos", json={**g, "min": 5}, headers=gestor).status_code == 422
