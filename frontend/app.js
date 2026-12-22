@@ -598,6 +598,7 @@ const TELAS = {
     const editavel = podeEditar() && conectada;
     el.innerHTML = `<div class="cabeca"><div><h1>Cardápio</h1><p class="sub">${linkLoja(loja.id, loja.nome)} · ${cat.total_itens} itens${cat.pausados ? ` · ${cat.pausados} pausados` : ""}</p></div>
         <div class="filtros"><select id="sel-loja" aria-label="Trocar de loja">${opcoes}</select>${editavel ? `<button id="btn-novo-item">+ Novo item</button><button class="sec" id="btn-nova-cat">+ Categoria</button><button class="sec" id="btn-sync" title="Busca agora o cardápio no iFood">${ico("sync")} Atualizar do iFood</button>` : ""}</div></div>
+      ${estado.leituraIfood && estado.leituraIfood.loja === loja.id ? `<div class="alerta ok" id="leitura-ifood" style="margin-bottom:14px"><strong>Cardápio lido agora do iFood às ${estado.leituraIfood.hora}</strong><span>${plural(cat.total_itens, "item", "itens")} em ${plural(cat.categorias.length, "categoria", "categorias")}, do jeito que estão no iFood.${estado.leituraIfood.mudancas ? ` ${plural(estado.leituraIfood.mudancas, "mudança nova encontrada", "mudanças novas encontradas")}.` : ""}</span></div>` : ""}
       ${!conectada ? `<div class="alerta atencao" style="margin-bottom:14px"><strong>Esta loja ainda não autorizou a Locus no iFood</strong><span>Por isso o cardápio não aparece. <a href="#/onboarding">Gerar o código e enviar ao responsável</a>.</span></div>` : ""}
       ${cat.total_itens ? `<div class="filtros barra-filtros"><input type="search" id="filtro-item" placeholder="Buscar item" aria-label="Buscar item">
         <button class="sec" id="so-pausados" aria-pressed="false">Só pausados${cat.pausados ? ` · ${cat.pausados}` : ""}</button>
@@ -628,7 +629,7 @@ const TELAS = {
     $("#btn-sync").addEventListener("click", async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
-      try { const r = await api(`/api/lojas/${lojaId}/sync`, { method: "POST" }); toast(r.avisos_gerados ? `Atualizado. ${plural(r.avisos_gerados, "mudança nova encontrada", "mudanças novas encontradas")}.` : "Atualizado. Nenhuma mudança nova no iFood."); atualizarContadores(); render({ manter: true }); }
+      try { const r = await api(`/api/lojas/${lojaId}/sync`, { method: "POST" }); estado.leituraIfood = { loja: Number(lojaId), hora: new Date().toLocaleTimeString("pt-BR"), mudancas: r.avisos_gerados }; toast(r.avisos_gerados ? `Atualizado. ${plural(r.avisos_gerados, "mudança nova encontrada", "mudanças novas encontradas")}.` : "Atualizado. Nenhuma mudança nova no iFood."); atualizarContadores(); render({ manter: true }); }
       catch (err) { toast(err.message, true); b.disabled = false; }
     });
     ligarItens(el);
