@@ -609,7 +609,7 @@ const TELAS = {
         <span class="sep"></span><label class="nota" for="lote-pct">Reajustar preço em</label><input id="lote-pct" type="number" step="0.5" style="width:84px" placeholder="ex.: 5" aria-label="Percentual de reajuste"><span class="nota">%</span><button class="sec" id="lote-aplicar-preco">Aplicar</button>
         <button class="link" id="lote-limpar">Limpar seleção</button></div>` : ""}
       ${conectada ? '<p class="nota">Toda alteração é registrada com o seu nome antes de ir para o iFood. Se o iFood recusar, a tela volta ao valor anterior. Editar nome ou descrição preserva complementos e preços por canal.</p>' : ""}`;
-    $("#sel-loja").addEventListener("change", (e) => (location.hash = `#/cardapio/${e.target.value}`));
+    $("#sel-loja", el).addEventListener("change", (e) => (location.hash = `#/cardapio/${e.target.value}`));
     estado.itensCardapio = new Map(cat.categorias.flatMap((c) => c.itens.map((i) => [String(i.id), i])));
     estado.lojaCardapio = loja.id;
     $$("[data-fotos]", el).forEach((b) => b.addEventListener("click", () => fotoEComplementos(estado.itensCardapio.get(b.closest("[data-item]").dataset.item))));
@@ -618,15 +618,15 @@ const TELAS = {
     $$("[data-canais]", el).forEach((b) => b.addEventListener("click", () => canaisItem(estado.itensCardapio.get(b.closest("[data-item]").dataset.item))));
     let soPausados = false;
     const filtrar = () => {
-      const f = ($("#filtro-item")?.value || "").trim().toLowerCase();
+      const f = ($("#filtro-item", el)?.value || "").trim().toLowerCase();
       $$("[data-item]", el).forEach((li) => li.classList.toggle("hidden", (!!f && !li.textContent.toLowerCase().includes(f)) || (soPausados && !li.classList.contains("pausado"))));
       $$(".cat", el).forEach((c) => c.classList.toggle("hidden", !$$("[data-item]:not(.hidden)", c).length));
-      $("#sem-item")?.classList.toggle("hidden", !!$$("[data-item]:not(.hidden)", el).length || !cat.total_itens);
+      $("#sem-item", el)?.classList.toggle("hidden", !!$$("[data-item]:not(.hidden)", el).length || !cat.total_itens);
     };
-    $("#filtro-item")?.addEventListener("input", filtrar);
-    $("#so-pausados")?.addEventListener("click", (e) => { soPausados = !soPausados; e.currentTarget.classList.toggle("ativo", soPausados); e.currentTarget.setAttribute("aria-pressed", soPausados); filtrar(); });
+    $("#filtro-item", el)?.addEventListener("input", filtrar);
+    $("#so-pausados", el)?.addEventListener("click", (e) => { soPausados = !soPausados; e.currentTarget.classList.toggle("ativo", soPausados); e.currentTarget.setAttribute("aria-pressed", soPausados); filtrar(); });
     if (!editavel) return;
-    $("#btn-sync").addEventListener("click", async (e) => {
+    $("#btn-sync", el).addEventListener("click", async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
       try { const r = await api(`/api/lojas/${lojaId}/sync`, { method: "POST" }); estado.leituraIfood = { loja: Number(lojaId), hora: new Date().toLocaleTimeString("pt-BR"), mudancas: r.avisos_gerados }; toast(r.avisos_gerados ? `Atualizado. ${plural(r.avisos_gerados, "mudança nova encontrada", "mudanças novas encontradas")}.` : "Atualizado. Nenhuma mudança nova no iFood."); atualizarContadores(); render({ manter: true }); }
@@ -1493,13 +1493,13 @@ function ligarItens(el) {
     });
   });
 
-  const barra = $("#lote");
+  const barra = $("#lote", el);
   const marcados = () => $$("[data-sel]:checked", el).map((c) => c.closest("[data-item]"));
   const selecionados = () => marcados().map((l) => Number(l.dataset.item));
   const atualizarBarra = () => {
     const n = selecionados().length;
     barra.classList.toggle("hidden", !n);
-    $("#lote-n").textContent = `${n} ${n === 1 ? "item selecionado" : "itens selecionados"}`;
+    $("#lote-n", el).textContent = `${n} ${n === 1 ? "item selecionado" : "itens selecionados"}`;
   };
   $$("[data-sel]", el).forEach((c) => c.addEventListener("change", atualizarBarra));
   $$("[data-sel-cat]", el).forEach((b) => b.addEventListener("click", () => {
@@ -1507,7 +1507,7 @@ function ligarItens(el) {
     cs.forEach((c) => (c.checked = !todos));
     atualizarBarra();
   }));
-  $("#lote-limpar")?.addEventListener("click", () => { $$("[data-sel]", el).forEach((c) => (c.checked = false)); atualizarBarra(); });
+  $("#lote-limpar", el)?.addEventListener("click", () => { $$("[data-sel]", el).forEach((c) => (c.checked = false)); atualizarBarra(); });
   const resultadoLote = (r) => {
     if (r.falhas.length) toast(`${plural(r.atualizados, "item atualizado", "itens atualizados")}, mas o iFood recusou parte: ${r.falhas[0].erro}`, true);
     else toast(`${plural(r.atualizados, "item atualizado", "itens atualizados")} no iFood.`);
@@ -1517,8 +1517,8 @@ function ligarItens(el) {
     try { resultadoLote(await api("/api/itens/lote/status", { method: "PATCH", body: { item_ids: selecionados(), status: b.dataset.lote } })); }
     catch (e) { toast(e.message, true); }
   }));
-  $("#lote-aplicar-preco")?.addEventListener("click", () => {
-    const p = Number($("#lote-pct").value);
+  $("#lote-aplicar-preco", el)?.addEventListener("click", () => {
+    const p = Number($("#lote-pct", el).value);
     if (!p || p <= -90 || p > 200) return toast("Informe o percentual de reajuste. Ex.: 5 para subir 5%, -10 para baixar 10%.", true);
     const itens = marcados().map((l) => { const a = Number($("[data-preco]", l).defaultValue); return { item_id: Number(l.dataset.item), nome: $(".nome", l).textContent, de: a, preco: Math.max(0.01, Math.round(a * (1 + p / 100) * 100) / 100) }; });
     modal(`<h2>${p > 0 ? "Subir" : "Baixar"} ${pct(Math.abs(p) / 100)} em ${plural(itens.length, "item", "itens")}?</h2>
