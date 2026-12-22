@@ -160,6 +160,15 @@ class MockMerchant:
     def listar_lojas(self) -> list[dict[str, Any]]:
         return []
 
+    def detalhe_loja(self, merchant_id: str) -> dict[str, Any]:
+        from ..models import Loja
+        loja = self.db.scalar(select(Loja).where(Loja.merchant_id == merchant_id))
+        if loja is None:
+            raise ErroIfood("GET merchant -> 404", 404)
+        return {"id": merchant_id, "name": loja.nome, "corporateName": loja.nome, "type": "RESTAURANT", "status": "AVAILABLE",
+                "address": {"city": loja.cidade, "state": loja.uf, "country": "BR"},
+                "operations": [{"name": "DELIVERY", "salesChannels": [{"name": "MARKETPLACE", "enabled": True}]}]}
+
 
 class IfoodMerchant:
     def __init__(self, base: IfoodCatalogo | None = None):
@@ -189,6 +198,9 @@ class IfoodMerchant:
         corpo = {"storeId": merchant_id, "shifts": [normalizar_turno(t) for t in turnos]}
         d = self.base._req("PUT", self._url(merchant_id, "/opening-hours"), json=corpo) or {}
         return d.get("shifts") or corpo["shifts"]
+
+    def detalhe_loja(self, merchant_id: str) -> dict[str, Any]:
+        return self.base._req("GET", self._url(merchant_id)) or {}
 
     def listar_lojas(self) -> list[dict[str, Any]]:
         saida, pagina = [], 1

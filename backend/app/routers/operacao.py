@@ -12,6 +12,7 @@ from ..db import get_db
 from ..escopo import loja_ou_404
 from ..ifood.client import ErroIfood, provider_catalogo
 from ..ifood.merchant import DIAS_SEMANA, DadoInvalido, mensagem, provider_merchant, validar_pausa, validar_turnos
+from ..config import settings
 from ..models import Loja, Usuario
 from ..security import qualquer_papel, quem_edita, so_admin
 
@@ -152,3 +153,34 @@ def lojas_ifood(db: Session = Depends(get_db), u: Usuario = Depends(so_admin)):
     except ErroIfood as e:
         _falha(db, e)
     return [{"id": l.get("id"), "nome": l.get("name"), "razao_social": l.get("corporateName")} for l in lojas]
+
+
+OPERACOES = {"DELIVERY": "Entrega", "TAKEOUT": "Retirada", "INDOOR": "Consumo no local"}
+CANAIS = {"MARKETPLACE": "App do iFood", "WHATSAPP": "WhatsApp", "DIGITAL_CATALOG": "Cardápio digital", "TOTEM": "Totem"}
+
+
+@router.get("/lojas/{loja_id}/ifood-detalhe")
+def detalhe_ifood(loja_id: int, db: Session = Depends(get_db), u: Usuario = Depends(qualquer_papel)):
+    """GET /merchants/{id}: dados completos da loja como o iFood tem."""
+    loja = _conectada(db, u, loja_id)
+    try:
+        d = provider_merchant(db).detalhe_loja(loja.merchant_id)
+    except ErroIfood as e:
+        _falha(db, e)
+    end = d.get("address") or {}
+    linha_end = ", ".join(x for x in [" ".join(x for x in [end.get("street"), end.get("number")] if x), end.get("district"),
+                                      " / ".join(x for x in [end.get("city"), end.get("state")] if x), end.get("postalCode")] if x)
+    return {
+        "id": d.get("id"), "nome": d.get("name"), "razao_social": d.get("corporateName"), "descricao": d.get("description") or "",
+        "tipo": d.get("type"), "situacao": d.get("status"), "ticket_medio": d.get("averageTicket"), "criada_em": d.get("createdAt"),
+        "endereco": linha_end,
+        "operacoes": [{"nome": OPERACOES.get(o.get("name"), o.get("name")),
+                       "canais": [CANAIS.get(c.get("name"), c.get("name")) for c in o.get("salesChannels") or [] if c.get("enabled")]}
+                      for o in d.get("operations") or []],
+    }
+
+
+@router.get("/homologacao/app")
+def app_homologacao(u: Usuario = Depends(so_admin)):
+    """client_id do app de teste em uso (o iFood pede que apareca nos videos). Nunca devolve o segredo."""
+    return {"client_id": settings.ifood_client_id.strip(), "catalogo": settings.catalog_provider}

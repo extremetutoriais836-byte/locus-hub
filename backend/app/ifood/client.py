@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -108,6 +109,10 @@ class CatalogoProvider(Protocol):
     def remover_estoque(self, merchant_id: str, product_ids: list[str]) -> None: ...
     def criar_categoria(self, merchant_id: str, nome: str) -> str: ...
     def atualizar_canal(self, merchant_id: str, item_id: str, contexto: str, preco: float | None, status: str | None) -> None: ...
+    # Fotos e complementos (checklist de homologacao do Catalog, dez/2026)
+    def enviar_imagem(self, merchant_id: str, data_url: str) -> str: ...
+    def atualizar_preco_opcao(self, merchant_id: str, option_id: str, valor: float) -> None: ...
+    def atualizar_status_opcao(self, merchant_id: str, option_id: str, status: str) -> None: ...
 
 
 # ---------------------------------------------------------------------------
@@ -268,6 +273,33 @@ class MockCatalogo:
 
     def status_loja(self, merchant_id: str) -> StatusLoja | None:
         return None  # no mock o status de operacao vem do seed
+
+    def enviar_imagem(self, merchant_id: str, data_url: str) -> str:
+        self._checar_falha()
+        ext = "png" if data_url.startswith("data:image/png") else "jpg"
+        return f"mock/{merchant_id}/{uuid.uuid4().hex[:12]}.{ext}"
+
+    def _linha_da_opcao(self, merchant_id: str, option_id: str) -> MockCatalogoRemoto:
+        for l in self.db.scalars(select(MockCatalogoRemoto).where(MockCatalogoRemoto.merchant_id == merchant_id)):
+            if any(o.get("id") == option_id for o in l.payload.get("options") or []):
+                return l
+        raise ErroIfood(f"Complemento {option_id} nao existe no iFood", 404, "NOT_FOUND")
+
+    def _mudar_opcao(self, merchant_id: str, option_id: str, campo: str, valor) -> None:
+        self._checar_falha()
+        linha = self._linha_da_opcao(merchant_id, option_id)
+        p = copy.deepcopy(linha.payload)
+        for o in p["options"]:
+            if o.get("id") == option_id:
+                o[campo] = valor
+        linha.payload = p
+        self.db.flush()
+
+    def atualizar_preco_opcao(self, merchant_id: str, option_id: str, valor: float) -> None:
+        self._mudar_opcao(merchant_id, option_id, "price", {"value": round(float(valor), 2)})
+
+    def atualizar_status_opcao(self, merchant_id: str, option_id: str, status: str) -> None:
+        self._mudar_opcao(merchant_id, option_id, "status", status)
 
 
 # ---------------------------------------------------------------------------
@@ -441,6 +473,21 @@ class IfoodCatalogo:
         if not cid:
             raise ErroIfood("O iFood não devolveu o código da categoria criada", 502)
         return cid
+
+    # -- fotos e complementos --
+    def enviar_imagem(self, merchant_id: str, data_url: str) -> str:
+        d = self._req("POST", f"/catalog/v2.0/merchants/{merchant_id}/image/upload", json={"image": data_url}, tentativas=1) or {}
+        caminho = d.get("imagePath") or d.get("path")
+        if not caminho:
+            raise ErroIfood("O iFood não devolveu o endereço da foto", 502)
+        return caminho
+
+    def atualizar_preco_opcao(self, merchant_id: str, option_id: str, valor: float) -> None:
+        self._req("PATCH", f"/catalog/v2.0/merchants/{merchant_id}/options/price",
+                  json={"optionId": option_id, "price": {"value": round(float(valor), 2)}})
+
+    def atualizar_status_opcao(self, merchant_id: str, option_id: str, status: str) -> None:
+        self._req("PATCH", f"/catalog/v2.0/merchants/{merchant_id}/options/status", json={"optionId": option_id, "status": status})
 
     def status_loja(self, merchant_id: str) -> StatusLoja | None:
         dados = self._req("GET", f"/merchant/v1.0/merchants/{merchant_id}/status")

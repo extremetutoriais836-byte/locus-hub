@@ -497,7 +497,7 @@ details.cartao summary { cursor: pointer; }
 .linha-dupla { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grupo-comp { border: 1px dashed var(--linha-forte); border-radius: 10px; padding: 10px; display: grid; gap: 8px; }
 .linha-grupo { display: grid; grid-template-columns: 1fr 90px 90px auto; gap: 8px; align-items: end; }
-.linha-opcao { display: grid; grid-template-columns: 1fr 150px auto; gap: 8px; align-items: center; margin-bottom: 6px; }
+.linha-opcao { display: grid; grid-template-columns: 1fr 130px 110px auto auto; gap: 8px; align-items: center; margin-bottom: 6px; }
 .linha-canal { display: grid; grid-template-columns: 140px 150px 1fr; gap: 10px; align-items: center; }
 .linha-horario { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 6px 0; }
 .linha-horario .dias { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -630,3 +630,16 @@ input, select, textarea { border-radius: 12px; }
   .materia .texto { font-size: 16px; }
   .topo { height: auto; }
 }
+
+/* Fotos e complementos (homologação do Catálogo) */
+.mini-foto { width: 40px; height: 40px; object-fit: cover; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; margin-top: 6px; }
+.mini-foto.sem { background: var(--veu-2); color: var(--suave); font-size: 10px; font-weight: 700; }
+.foto-media { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; }
+.linha-foto { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.linha-foto input[type=file] { flex: 1; min-width: 200px; }
+.botao-foto { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--azul-texto); white-space: nowrap; margin: 0; }
+.linha-opcao-ed { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--veu-2); }
+.linha-opcao-ed > div { flex: 1; }
+.faixa-video { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; }
+.relogio-hom { display: flex; flex-direction: column; gap: 4px; text-align: right; font-size: 14px; }
+.relogio-hom #hom-relogio { font-size: 18px; }

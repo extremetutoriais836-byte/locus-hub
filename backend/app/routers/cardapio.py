@@ -21,6 +21,7 @@ from ..escopo import item_ou_404, loja_ou_404
 from ..ifood.client import ErroIfood, provider_catalogo
 from ..ifood.payload import (
     CONTEXTOS, DIAS, ItemInvalido, PayloadIncompleto, montar_item_novo, montar_put_canais_horario, montar_put_item,
+    montar_put_opcao,
 )
 from ..models import Categoria, Item, Loja, Mutacao, Usuario, agora
 from ..security import qualquer_papel, quem_edita
@@ -35,14 +36,38 @@ def _horarios(item: dict) -> list[dict]:
     return [{"inicio": t.get("startTime"), "fim": t.get("endTime"), "dias": [d for d in DIAS if t.get(d)]} for t in item.get("shifts") or []]
 
 
+IMAGEM_CDN = "https://static-images.ifood.com.br/image/upload/t_high/pratos/"
+
+
+def url_foto(caminho: str | None) -> str | None:
+    """Endereco publico da foto no iFood. Fotos do modo simulado (mock/) nao tem endereco."""
+    if not caminho or caminho.startswith("mock/"):
+        return None
+    return caminho if caminho.startswith("http") else IMAGEM_CDN + caminho
+
+
+def _opcoes_do_grupo(raw: dict, g: dict) -> list[dict]:
+    ops = {o.get("id"): o for o in raw.get("options") or []}
+    prods = {p.get("id"): p for p in raw.get("products") or []}
+    saida = []
+    for oid in g.get("optionIds") or []:
+        o = ops.get(oid) or {}
+        p = prods.get(o.get("productId")) or {}
+        saida.append({"id": oid, "nome": p.get("name", ""), "preco": (o.get("price") or {}).get("value", 0), "status": o.get("status", "AVAILABLE"),
+                      "tem_foto": bool(p.get("imagePath")), "foto": url_foto(p.get("imagePath"))})
+    return saida
+
+
 def item_out(i: Item) -> dict:
     raw = i.raw or {}
     grupos = raw.get("optionGroups") or []
+    prod = next((p for p in raw.get("products") or [] if p.get("id") == (raw.get("item") or {}).get("productId")), None) or {}
     canais = (raw.get("item") or {}).get("contextModifiers") or []
     return {
         "id": i.id, "ifood_id": i.ifood_id, "categoria_id": i.categoria_id, "nome": i.nome, "descricao": i.descricao,
         "preco": i.preco, "status": i.status,
-        "complementos": [{"nome": g.get("name"), "opcoes": len(g.get("optionIds") or [])} for g in grupos],
+        "complementos": [{"id": g.get("id"), "nome": g.get("name"), "opcoes": len(g.get("optionIds") or []), "itens": _opcoes_do_grupo(raw, g)} for g in grupos],
+        "tem_foto": bool(prod.get("imagePath")), "foto": url_foto(prod.get("imagePath")),
         "canais": [c.get("catalogContext") for c in canais],
         "canais_detalhe": [{"contexto": c.get("catalogContext"), "nome": CONTEXTOS.get(c.get("catalogContext"), c.get("catalogContext")),
                             "preco": (c.get("price") or {}).get("value"), "status": c.get("status")} for c in canais],
@@ -73,6 +98,7 @@ class ItemPatch(BaseModel):
     descricao: str | None = Field(None, max_length=500)
     preco: float | None = Field(None, gt=0, le=100000)
     status: str | None = None
+    imagem: str | None = Field(None, min_length=1, max_length=300)  # imagePath devolvido por POST /lojas/{id}/imagens
 
     @field_validator("status")
     @classmethod
@@ -106,12 +132,15 @@ def _falhou(db: Session, muts: list[Mutacao], erro: Exception, antes: dict | lis
 def editar_item(item_id: int, dados: ItemPatch, db: Session = Depends(get_db), u: Usuario = Depends(quem_edita)):
     item = item_ou_404(db, u, item_id)
     loja = db.get(Loja, item.loja_id)
-    alteracoes = {k: v for k, v in dados.model_dump(exclude_none=True).items() if v != getattr(item, k)}
-    if not alteracoes:
+    imagem = dados.imagem
+    alteracoes = {k: v for k, v in dados.model_dump(exclude_none=True).items() if k != "imagem" and v != getattr(item, k)}
+    if not alteracoes and not imagem:
         return item_out(item)
     antes = {k: getattr(item, k) for k in alteracoes}
 
     texto = {k: alteracoes[k] for k in ("nome", "descricao") if k in alteracoes}
+    if imagem:
+        texto["imagem"] = imagem
     payload = None
     if texto:
         try:
@@ -120,6 +149,8 @@ def editar_item(item_id: int, dados: ItemPatch, db: Session = Depends(get_db), u
             raise HTTPException(status.HTTP_409_CONFLICT, str(e))
 
     muts = [_registrar(db, u, item, k, antes[k], v) for k, v in alteracoes.items()]
+    if imagem:
+        muts.append(_registrar(db, u, item, "foto", "", imagem))
     db.commit()  # registro da mutacao antes do envio
 
     provider = provider_catalogo(db)
@@ -278,6 +309,8 @@ def criar_categoria(loja_id: int, dados: CategoriaIn, db: Session = Depends(get_
 class OpcaoIn(BaseModel):
     nome: str = ""
     preco: float = 0
+    status: str = "AVAILABLE"
+    imagem: str | None = Field(None, max_length=300)
 
 
 class GrupoIn(BaseModel):
@@ -306,6 +339,7 @@ class ItemNovoIn(BaseModel):
     preco: float | None = None
     codigo: str | None = None
     status: str = "AVAILABLE"
+    imagem: str | None = Field(None, max_length=300)
     complementos: list[GrupoIn] = Field(default_factory=list, max_length=20)
     canais: list[CanalIn] = Field(default_factory=list, max_length=2)
     horarios: list[HorarioIn] = Field(default_factory=list, max_length=7)
@@ -320,7 +354,7 @@ def criar_item(loja_id: int, dados: ItemNovoIn, db: Session = Depends(get_db), u
     try:
         payload = montar_item_novo(
             categoria_id=cat.ifood_id, nome=dados.nome, descricao=dados.descricao, preco=dados.preco, codigo=dados.codigo,
-            status=dados.status, complementos=[g.model_dump() for g in dados.complementos],
+            status=dados.status, imagem=dados.imagem, complementos=[g.model_dump() for g in dados.complementos],
             canais=[c.model_dump() for c in dados.canais], horarios=[h.model_dump() for h in dados.horarios],
         )
     except ItemInvalido as e:
@@ -376,6 +410,103 @@ def editar_canais(item_id: int, dados: CanaisIn, db: Session = Depends(get_db), 
     except ErroIfood as e:
         _falhou(db, [m], e, antes)
     item.raw = payload
+    item.atualizado_em = agora()
+    m.estado = "ok"
+    db.commit()
+    return item_out(item)
+
+
+# ---------------------------------------------------------------------------
+# Fotos e edicao de complemento (checklist de homologacao do Catalog)
+# ---------------------------------------------------------------------------
+import base64
+import binascii
+
+FOTO_MAX_BYTES = 5 * 1024 * 1024  # limite do iFood
+FOTO_TIPOS = ("data:image/jpeg;base64,", "data:image/jpg;base64,", "data:image/png;base64,")
+
+
+class ImagemIn(BaseModel):
+    imagem: str = Field(min_length=30, max_length=7_200_000)
+
+
+@router.post("/lojas/{loja_id}/imagens", status_code=201)
+def enviar_imagem(loja_id: int, dados: ImagemIn, db: Session = Depends(get_db), u: Usuario = Depends(quem_edita)):
+    """Sobe a foto no iFood (POST /image/upload) e devolve o imagePath para usar no item ou complemento."""
+    loja = _loja_editavel(db, u, loja_id)
+    tipo = next((t for t in FOTO_TIPOS if dados.imagem.startswith(t)), None)
+    if tipo is None:
+        raise HTTPException(422, "Use uma foto JPG ou PNG.")
+    try:
+        tamanho = len(base64.b64decode(dados.imagem[len(tipo):], validate=True))
+    except (binascii.Error, ValueError):
+        raise HTTPException(422, "Não consegui ler essa foto. Escolha outro arquivo.")
+    if tamanho > FOTO_MAX_BYTES:
+        raise HTTPException(422, "A foto passa de 5 MB, o limite do iFood. Escolha uma menor.")
+    try:
+        caminho = provider_catalogo(db).enviar_imagem(loja.merchant_id, dados.imagem)
+    except ErroIfood as e:
+        db.rollback()
+        _erro_ifood(e)
+    db.commit()
+    return {"imagem": caminho, "foto": url_foto(caminho)}
+
+
+class OpcaoPatch(BaseModel):
+    nome: str | None = Field(None, min_length=1, max_length=100)
+    imagem: str | None = Field(None, min_length=1, max_length=300)
+    preco: float | None = Field(None, ge=0, le=100000)
+    status: str | None = None
+
+    @field_validator("status")
+    @classmethod
+    def _st(cls, v):
+        if v is not None and v not in STATUS_VALIDOS:
+            raise ValueError("status deve ser AVAILABLE ou UNAVAILABLE")
+        return v
+
+
+@router.patch("/itens/{item_id}/opcoes/{option_id}")
+def editar_opcao(item_id: int, option_id: str, dados: OpcaoPatch, db: Session = Depends(get_db), u: Usuario = Depends(quem_edita)):
+    """Edita um complemento: nome e foto pelo PUT do item (preservando o resto);
+    preco e situacao pelos PATCH /options/price e /options/status."""
+    item = item_ou_404(db, u, item_id)
+    loja = _loja_editavel(db, u, item.loja_id)
+    raw = item.raw or {}
+    opcao = next((o for o in raw.get("options") or [] if o.get("id") == option_id), None)
+    if opcao is None:
+        raise HTTPException(404, "Complemento não encontrado neste item.")
+    payload = None
+    if dados.nome is not None or dados.imagem is not None:
+        try:
+            payload = montar_put_opcao(raw, option_id, nome=dados.nome, imagem=dados.imagem)
+        except ItemInvalido as e:
+            raise HTTPException(422, str(e))
+        except PayloadIncompleto as e:
+            raise HTTPException(409, str(e))
+    antes = {"preco": (opcao.get("price") or {}).get("value"), "status": opcao.get("status")}
+    m = Mutacao(loja_id=item.loja_id, item_id=item.id, usuario_id=u.id, campo="complemento",
+                antes=str({"opcao": option_id, **antes})[:2000], depois=str({"opcao": option_id, **dados.model_dump(exclude_none=True)})[:2000])
+    db.add(m)
+    db.commit()
+    provider = provider_catalogo(db)
+    try:
+        if payload is not None:
+            provider.put_item(loja.merchant_id, payload)
+        if dados.preco is not None:
+            provider.atualizar_preco_opcao(loja.merchant_id, option_id, dados.preco)
+        if dados.status is not None:
+            provider.atualizar_status_opcao(loja.merchant_id, option_id, dados.status)
+    except ErroIfood as e:
+        _falhou(db, [m], e, antes)
+    novo = copy.deepcopy(payload if payload is not None else raw)
+    for o in novo.get("options") or []:
+        if o.get("id") == option_id:
+            if dados.preco is not None:
+                o["price"] = {"value": round(dados.preco, 2)}
+            if dados.status is not None:
+                o["status"] = dados.status
+    item.raw = novo
     item.atualizado_em = agora()
     m.estado = "ok"
     db.commit()

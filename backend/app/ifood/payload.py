@@ -52,7 +52,8 @@ def validar_raw(raw: dict[str, Any]) -> None:
             raise PayloadIncompleto(f"Payload sem '{chave}'; sincronize a loja antes de editar.")
 
 
-def montar_put_item(raw: dict[str, Any], *, nome: str | None = None, descricao: str | None = None) -> dict[str, Any]:
+def montar_put_item(raw: dict[str, Any], *, nome: str | None = None, descricao: str | None = None,
+                    imagem: str | None = None) -> dict[str, Any]:
     """Retorna o corpo do PUT de item preservando tudo que nao foi editado."""
     validar_raw(raw)
     payload = copy.deepcopy(raw)
@@ -61,6 +62,25 @@ def montar_put_item(raw: dict[str, Any], *, nome: str | None = None, descricao: 
         produto["name"] = nome
     if descricao is not None:
         produto["description"] = descricao
+    if imagem is not None:
+        produto["imagePath"] = imagem
+    return payload
+
+
+def montar_put_opcao(raw: dict[str, Any], option_id: str, *, nome: str | None = None, imagem: str | None = None) -> dict[str, Any]:
+    """PUT do item trocando nome/foto de UM complemento (o produto da opcao); o resto segue intacto."""
+    validar_raw(raw)
+    payload = copy.deepcopy(raw)
+    opcao = next((o for o in payload["options"] if o.get("id") == option_id), None)
+    if opcao is None:
+        raise ItemInvalido("Complemento não encontrado neste item. Atualize o cardápio do iFood e tente de novo.")
+    produto = next((p for p in payload["products"] if p.get("id") == opcao.get("productId")), None)
+    if produto is None:
+        raise PayloadIncompleto("Complemento sem produto no payload; sincronize a loja antes de editar.")
+    if nome is not None:
+        produto["name"] = _texto(nome, "o nome do complemento", LIMITE_TITULO)
+    if imagem is not None:
+        produto["imagePath"] = imagem
     return payload
 
 
@@ -149,7 +169,7 @@ def validar_canais(canais: list[dict] | None) -> list[dict]:
 def montar_item_novo(
     *, categoria_id: str, nome: str, descricao: str = "", preco, codigo: str | None = None,
     complementos: list[dict] | None = None, canais: list[dict] | None = None, horarios: list[dict] | None = None,
-    status: str = "AVAILABLE",
+    status: str = "AVAILABLE", imagem: str | None = None,
 ) -> dict[str, Any]:
     """Corpo do PUT /items para criar um item. Gera UUID v4 para tudo e valida antes de enviar."""
     nome = _texto(nome, "o nome", LIMITE_TITULO)
@@ -164,6 +184,8 @@ def montar_item_novo(
     produto: dict[str, Any] = {"id": prod_id, "name": nome, "externalCode": codigo}
     if descricao:
         produto["description"] = descricao
+    if imagem:
+        produto["imagePath"] = imagem
     produtos, grupos, opcoes, refs = [produto], [], [], []
     for g in complementos or []:
         gnome = _texto(g.get("nome", ""), "o nome do grupo de complementos", LIMITE_TITULO)
@@ -183,8 +205,14 @@ def montar_item_novo(
         for o in ops:
             onome = _texto(o.get("nome", ""), "o nome da opção", LIMITE_TITULO)
             opid, oprod = novo_id(), novo_id()
-            produtos.append({"id": oprod, "name": onome, "externalCode": codigo_externo(onome)})
-            opcoes.append({"id": opid, "productId": oprod, "status": "AVAILABLE",
+            ost = o.get("status") or "AVAILABLE"
+            if ost not in ("AVAILABLE", "UNAVAILABLE"):
+                raise ItemInvalido(f"Situação de “{onome}” deve ser à venda ou pausado.")
+            oproduto = {"id": oprod, "name": onome, "externalCode": codigo_externo(onome)}
+            if o.get("imagem"):
+                oproduto["imagePath"] = o["imagem"]
+            produtos.append(oproduto)
+            opcoes.append({"id": opid, "productId": oprod, "status": ost,
                            "price": {"value": _preco(o.get("preco", 0), f"O preço de “{onome}”", zero_ok=True)}})
             ids_op.append(opid)
         grupos.append({"id": gid, "name": gnome, "status": "AVAILABLE", "optionGroupType": "DEFAULT", "optionIds": ids_op})
