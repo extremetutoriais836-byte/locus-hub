@@ -467,7 +467,9 @@ class IfoodCatalogo:
             self._req("PATCH", f"{base}/status", json={"itemId": item_id, "statusByCatalog": [{"status": status, "catalogContext": contexto}]})
 
     def criar_categoria(self, merchant_id: str, nome: str) -> str:
-        d = self._req("POST", f"/catalog/v2.0/merchants/{merchant_id}/categories",
+        # A categoria nasce dentro de um catálogo: POST /merchants/{id}/catalogs/{catalogId}/categories.
+        catalogo = self._catalog_id(merchant_id)
+        d = self._req("POST", f"/catalog/v2.0/merchants/{merchant_id}/catalogs/{catalogo}/categories",
                       json={"name": nome, "status": "AVAILABLE", "template": "DEFAULT"}) or {}
         cid = d.get("id") or d.get("categoryId")
         if not cid:
