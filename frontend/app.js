@@ -550,6 +550,7 @@ const TELAS = {
           <dt>Atualizada em</dt><dd>${l.sincronizada_em ? dataHora(l.sincronizada_em) : "Ainda não sincronizada"}</dd>
           <dt>Código iFood ${dica("Identificador da loja no iFood (merchant ID). Útil ao abrir chamado no suporte.")}</dt><dd class="sec-txt quebra">${esc(l.merchant_id)}</dd></dl></div>
       </div>
+      ${conectada ? `<div class="cartao mt" id="operacao"><div class="topo-cartao"><h2>Operação no iFood</h2><span class="nota">Pausas e horários de funcionamento, direto no iFood</span></div><div class="esqueleto" style="height:80px"></div></div>` : ""}
       <div class="cartao mt"><div class="topo-cartao"><h2>Histórico da loja</h2><span class="nota">O que a equipe anotou e o que mudou no cardápio e na operação</span></div><div id="historico"><div class="esqueleto" style="height:80px"></div></div></div>`;
     ligarGraficos(el);
     ligarAcompanhamento(el, [l]);
@@ -568,6 +569,7 @@ const TELAS = {
         catch (e) { toast(e.message, true); }
       });
     });
+    if (conectada) carregarOperacao(l, editavel);
     api(`/api/lojas/${l.id}/historico`, { semCache: true }).then((h) => {
       const caixa = $("#historico", el);
       if (!caixa) return;
@@ -1172,6 +1174,69 @@ function validarItemTela(d) {
   return "";
 }
 
+// ---------- Operação no iFood (módulo Merchant): pausas e horários ----------
+const DIA_PT = { MONDAY: "Segunda", TUESDAY: "Terça", WEDNESDAY: "Quarta", THURSDAY: "Quinta", FRIDAY: "Sexta", SATURDAY: "Sábado", SUNDAY: "Domingo" };
+const hhmm = (iso) => comoData(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+async function carregarOperacao(l, editavel) {
+  const caixa = $("#operacao");
+  if (!caixa) return;
+  let op;
+  try { op = await api(`/api/lojas/${l.id}/operacao`, { semCache: true }); }
+  catch (e) { caixa.querySelector(".esqueleto")?.replaceWith(Object.assign(document.createElement("p"), { className: "nota", textContent: e.message })); return; }
+  const porDia = Object.keys(DIA_PT).map((d) => [d, op.horarios.filter((h) => h.dia === d)]);
+  caixa.innerHTML = `<div class="topo-cartao"><h2>Operação no iFood</h2>${editavel ? `<div class="filtros"><button class="sec" id="op-pausar">Pausar a loja</button><button class="sec" id="op-horarios">Editar horários</button></div>` : ""}</div>
+    <div class="grade g-loja"><div><h3>Pausas</h3>${op.pausas.length ? `<ul class="linha-tempo">${op.pausas.map((p) => `<li><div><b>${esc(p.motivo)}</b><div class="sec-txt">De ${hhmm(p.inicio)} até ${hhmm(p.fim)}</div></div>${editavel ? `<button class="link" data-remover-pausa="${esc(p.id)}">Remover pausa</button>` : ""}</li>`).join("")}</ul>` : '<p class="sec-txt">Nenhuma pausa ativa ou agendada. A loja recebe pedidos no horário dela.</p>'}</div>
+    <div><h3>Horários de funcionamento</h3><dl class="dl">${porDia.map(([d, ts]) => `<dt>${DIA_PT[d]}</dt><dd>${ts.length ? ts.map((t) => `${t.inicio} às ${t.fim}`).join(" · ") : '<span class="sec-txt">Fechada</span>'}</dd>`).join("")}</dl></div></div>`;
+  $("#op-pausar", caixa)?.addEventListener("click", () => modalPausa(l, editavel));
+  $("#op-horarios", caixa)?.addEventListener("click", () => modalHorarios(l, op.horarios, editavel));
+  caixa.querySelectorAll("[data-remover-pausa]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { await api(`/api/lojas/${l.id}/pausas/${encodeURIComponent(b.dataset.removerPausa)}`, { method: "DELETE" }); toast("Pausa removida. A loja volta a receber pedidos no horário dela."); carregarOperacao(l, editavel); }
+    catch (e) { toast(e.message, true); b.disabled = false; }
+  }));
+}
+
+function modalPausa(l, editavel) {
+  modal(`<h2>Pausar a loja · ${esc(l.nome)}</h2><p class="nota">Durante a pausa a loja não recebe pedidos no iFood.</p>
+    <label>Motivo<input id="pausa-motivo" maxlength="255" placeholder="Ex.: falta de entregador, cozinha cheia"></label>
+    <label>Por quanto tempo<select id="pausa-min">${[[15, "15 minutos"], [30, "30 minutos"], [60, "1 hora"], [120, "2 horas"], [240, "4 horas"], [1440, "1 dia"]].map(([v, t]) => `<option value="${v}" ${v === 30 ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    <p class="erro hidden" data-erro role="alert"></p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="pausa-salvar">Pausar no iFood</button></div>`);
+  $("#pausa-salvar").addEventListener("click", async (e) => {
+    const motivo = $("#pausa-motivo").value.trim();
+    if (!motivo) return erroModal("Escreva o motivo da pausa.");
+    e.currentTarget.disabled = true;
+    try { const p = await api(`/api/lojas/${l.id}/pausas`, { method: "POST", body: { motivo, minutos: Number($("#pausa-min").value) } }); fecharModal(); toast(`Loja pausada no iFood até ${hhmm(p.fim)}.`); carregarOperacao(l, editavel); }
+    catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
+  });
+}
+
+function modalHorarios(l, horarios, editavel) {
+  const linha = (d, t = {}) => `<div class="linha-turno filtros" data-dia="${d}"><b style="min-width:70px">${DIA_PT[d]}</b><input type="time" data-ini value="${t.inicio || ""}"> às <input type="time" data-fim value="${t.fim || ""}"><button type="button" class="link" data-tirar>Tirar</button></div>`;
+  const dias = Object.keys(DIA_PT);
+  modal(`<h2>Horários de funcionamento · ${esc(l.nome)}</h2><p class="nota">Um dia sem turno fica fechado. Fim menor que o início passa da meia-noite (ex.: 18:00 às 02:00).</p>
+    <div id="turnos">${dias.map((d) => { const ts = horarios.filter((h) => h.dia === d); return (ts.length ? ts : [{}]).map((t) => linha(d, t)).join(""); }).join("")}</div>
+    <label>Adicionar turno em<select id="turno-dia">${dias.map((d) => `<option value="${d}">${DIA_PT[d]}</option>`).join("")}</select></label><button type="button" class="sec" id="turno-add">Adicionar turno</button>
+    <p class="erro hidden" data-erro role="alert"></p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="hor-salvar">Salvar no iFood</button></div>`);
+  const f = $(".modal");
+  f.addEventListener("click", (e) => { if (e.target.closest("[data-tirar]")) e.target.closest(".linha-turno").remove(); });
+  $("#turno-add").addEventListener("click", () => {
+    const d = $("#turno-dia").value;
+    const ultimos = f.querySelectorAll(`.linha-turno[data-dia="${d}"]`);
+    const ref = ultimos[ultimos.length - 1] || [...f.querySelectorAll(".linha-turno")].find((x) => dias.indexOf(x.dataset.dia) > dias.indexOf(d));
+    const novo = document.createRange().createContextualFragment(linha(d));
+    if (ultimos.length) ref.after(novo); else if (ref) ref.before(novo); else $("#turnos").append(novo);
+  });
+  $("#hor-salvar").addEventListener("click", async (e) => {
+    const turnos = [...f.querySelectorAll(".linha-turno")].map((x) => ({ dia: x.dataset.dia, inicio: $("[data-ini]", x).value, fim: $("[data-fim]", x).value })).filter((t) => t.inicio || t.fim);
+    if (turnos.some((t) => !t.inicio || !t.fim)) return erroModal("Preencha o início e o fim de cada turno, ou tire o turno.");
+    if (!turnos.length) return erroModal("Informe pelo menos um turno de funcionamento.");
+    e.currentTarget.disabled = true;
+    try { await api(`/api/lojas/${l.id}/horarios`, { method: "PUT", body: { turnos } }); fecharModal(); toast("Horários salvos no iFood."); carregarOperacao(l, editavel); }
+    catch (err) { erroModal(err.message); e.currentTarget.disabled = false; }
+  });
+}
+
 function novaCategoria(lojaId) {
   modal(`<h2>Nova categoria</h2><label>Nome da categoria<input id="cat-nome" maxlength="100" placeholder="Ex.: Lanches, Bebidas, Sobremesas"></label>${contador("cat-nome", 100)}
     <p class="erro hidden" data-erro role="alert"></p><div class="acoes"><button class="sec" data-fechar>Cancelar</button><button id="cat-salvar">Criar no iFood</button></div>`);
@@ -1532,6 +1597,8 @@ Object.assign(TELAS, {
         ${seletorPeriodo(inicio, fim)}</div>
       <div class="cartao mt"><h2>Cardápio da loja de teste</h2><p class="nota">Para gravar os vídeos do Catálogo, coloque a loja de teste no painel. Ela entra conectada, com o cardápio puxado do iFood, e aparece em Cardápio como qualquer outra loja.</p>
         <div class="acoes" style="justify-content:flex-start"><button class="sec" id="btn-loja-teste">Colocar a loja de teste no painel</button></div></div>
+      <div class="cartao mt"><h2>Lojas que autorizaram a Locus no iFood</h2><p class="nota">Lista que o iFood devolve para o nosso app (módulo Merchant). Pausas e horários ficam na página de cada loja.</p>
+        <div class="acoes" style="justify-content:flex-start"><button class="sec" id="btn-lojas-ifood">Consultar no iFood</button></div><div id="lojas-ifood"></div></div>
       <div id="hom-corpo" class="mt"></div>`;
     const ir = (i, f) => {
       const m = $("#form-teste", el).mid.value.trim();
@@ -1548,6 +1615,15 @@ Object.assign(TELAS, {
         const r = await api("/api/homologacao/loja-teste", { method: "POST", body: { merchant_id: m } });
         estado.lojas = null; cache.clear();
         toast(r.aviso ? `Loja no painel, mas o cardápio não veio: ${r.aviso}` : "Loja de teste no painel, com o cardápio do iFood.", { erro: !!r.aviso, acao: { rotulo: "Abrir cardápio", fn: () => (location.hash = `#/cardapio/${r.loja_id}`) } });
+      } catch (err) { toast(err.message, true); }
+      e.currentTarget.disabled = false;
+    });
+    $("#btn-lojas-ifood", el).addEventListener("click", async (e) => {
+      const caixa = $("#lojas-ifood", el);
+      e.currentTarget.disabled = true;
+      try {
+        const ls = await api("/api/homologacao/lojas-ifood", { semCache: true });
+        caixa.innerHTML = ls.length ? `<dl class="dl mt">${ls.map((x) => `<dt>${esc(x.nome || "Sem nome")}</dt><dd class="sec-txt quebra">${esc(x.id)}${x.razao_social ? ` · ${esc(x.razao_social)}` : ""}</dd>`).join("")}</dl>` : '<p class="nota mt">Nenhuma loja autorizou o app ainda (com o Catálogo em modo simulado a lista fica vazia).</p>';
       } catch (err) { toast(err.message, true); }
       e.currentTarget.disabled = false;
     });

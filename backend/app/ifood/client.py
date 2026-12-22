@@ -145,6 +145,8 @@ class MockCatalogo:
         linhas = self.db.scalars(select(MockCatalogoRemoto).where(MockCatalogoRemoto.merchant_id == merchant_id))
         saida = []
         for l in linhas:
+            if "_merchant" in l.payload:
+                continue  # pausas e horarios do mock de operacao (ifood/merchant.py)
             if "_categoria" in l.payload:
                 continue  # categoria vazia: no iFood real ela nao vem na listagem de itens
             p = copy.deepcopy(l.payload)

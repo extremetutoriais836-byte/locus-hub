@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .db import Base, SessionLocal, engine
-from .routers import auth, avisos, campanhas, cardapio, noticias, onboarding, painel, pedidos, setup, sync, usuarios, vendas
+from .routers import auth, avisos, campanhas, cardapio, noticias, onboarding, operacao, painel, pedidos, setup, sync, usuarios, vendas
 from .sync import sincronizar_lote
 
 log = logging.getLogger("locus_hub")
@@ -46,7 +46,7 @@ app = FastAPI(title="Locus Hub", version="2.0.0", lifespan=lifespan, docs_url="/
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
-for r in (auth, painel, cardapio, avisos, onboarding, sync, usuarios, setup, pedidos, campanhas, vendas, noticias):
+for r in (auth, painel, cardapio, avisos, onboarding, sync, usuarios, setup, pedidos, campanhas, vendas, noticias, operacao):
     app.include_router(r.router)
 
 
