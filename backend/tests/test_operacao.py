@@ -168,3 +168,23 @@ def test_novo_grupo_em_item_existente(client, gestor):
     assert [o["nome"] for o in r.json()["complementos"][0]["itens"]] == ["Ovo", "Cebola"]
     assert r.json()["complementos"][0]["itens"][0]["tem_foto"]
     assert client.post(f"/api/itens/{it['id']}/grupos", json={**g, "min": 5}, headers=gestor).status_code == 422
+
+
+def test_ifood_cria_categoria_dentro_do_catalogo():
+    chamadas = []
+
+    def h(req: httpx.Request):
+        if req.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"accessToken": "t", "expiresIn": 10800})
+        chamadas.append((req.method, req.url.path))
+        if req.url.path.endswith("/catalogs"):
+            return httpx.Response(200, json=[{"catalogId": "cat9", "context": ["DEFAULT"]}])
+        return httpx.Response(201, json={"id": "c1", "name": "Teste Homologação"})
+
+    from app.ifood import client as cli
+    cli._token_cache.token = None
+    c = IfoodCatalogo(httpx.Client(base_url=cli.BASE_URL, transport=httpx.MockTransport(h)))
+    assert c.criar_categoria("m1", "Teste Homologação") == "c1"
+    assert chamadas == [("GET", "/catalog/v2.0/merchants/m1/catalogs"),
+                        ("POST", "/catalog/v2.0/merchants/m1/catalogs/cat9/categories")]
+    cli._token_cache.token = None
